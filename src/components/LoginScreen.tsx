@@ -162,15 +162,15 @@ export function LoginScreen({
           <h1 className="font-display text-2xl font-semibold tracking-tight text-[#F5F3EE]">
             {studioName}
           </h1>
-          <p className="mt-1.5 text-xs text-[#78746C]">
-            {isSupabaseMode
-              ? isSetupMode
+          {!(isSupabaseMode && !isSetupMode) && (
+            <p className="mt-1.5 text-xs text-[#78746C]">
+              {isSupabaseMode
                 ? 'Crie sua conta para salvar tudo na nuvem'
-                : 'Entre com seu e-mail e senha'
-              : isSetupMode
-                ? 'Primeiro acesso — crie seu login e senha'
-                : 'Digite seu login e senha para entrar'}
-          </p>
+                : isSetupMode
+                  ? 'Primeiro acesso — crie seu login e senha'
+                  : 'Digite seu login e senha para entrar'}
+            </p>
+          )}
         </div>
 
         {/* Auth card */}

@@ -2,6 +2,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
+import {fileURLToPath} from 'node:url';
 import {defineConfig, loadEnv} from 'vite';
 
 export default defineConfig(({mode}) => {
@@ -22,7 +23,7 @@ export default defineConfig(({mode}) => {
     env.SUPABASE_ANON_KEY ||
     process.env.SUPABASE_ANON_KEY ||
     '';
-  const rootDir = import.meta.dirname;
+  const rootDir = path.dirname(fileURLToPath(import.meta.url));
 
   return {
     define: {
