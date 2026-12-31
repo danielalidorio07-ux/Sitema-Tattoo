@@ -293,7 +293,7 @@ export function SettingsModal({
                   className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-[#A6A29A] hover:text-[#F87171] transition-colors"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  <span>Restaurar exemplos</span>
+                  <span>Apagar todos os dados</span>
                 </button>
               ) : (
                 <button
@@ -301,11 +301,11 @@ export function SettingsModal({
                   onClick={() => {
                     onResetSeed();
                     setConfirmReset(false);
-                    setFeedback('Dados de exemplo restaurados.');
+                    setFeedback('Todos os dados foram apagados.');
                   }}
                   className="px-3 py-2 text-xs font-medium bg-[#2A1414] border border-[#F87171]/40 text-[#FCA5A5] rounded-md"
                 >
-                  Confirmar restauração
+                  Confirmar: apagar tudo
                 </button>
               )}
             </div>

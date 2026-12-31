@@ -9,6 +9,9 @@ No painel do Supabase, abra **SQL Editor → New query** e execute os arquivos n
 1. `migrations/0001_initial_schema.sql` — cria todas as tabelas, índices e triggers.
 2. `migrations/0002_rls_policies.sql` — ativa o Row Level Security (RLS) e bloqueia acesso anônimo.
 3. `migrations/0003_supabase_auth_rls.sql` — adiciona `owner_id`, libera acesso apenas para usuários autenticados (`auth.uid() = owner_id`) e habilita o login/cadastro pelo próprio Supabase Auth.
+4. `migrations/0004_owner_scoped_ids.sql` — permite que mais de uma conta use os ids padrão.
+
+Atalho: `RODAR-NO-SUPABASE.sql` junta as quatro migrações em um arquivo só.
 
 Ou pelo Supabase CLI:
 ```bash
