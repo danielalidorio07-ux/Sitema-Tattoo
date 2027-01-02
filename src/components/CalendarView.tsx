@@ -19,8 +19,10 @@ import {
   formatEndTime,
   formatMonthYear,
   formatWeekdayLong,
-  getRemainingBalance,
+  getDebtBalance,
+  getPaidBalanceAmount,
   parseISODate,
+  PAYMENT_METHOD_LABELS,
   STATUS_LABELS,
 } from '../utils/format';
 
@@ -263,7 +265,7 @@ export function CalendarView({
   const sendQuickWhatsApp = (apt: Appointment) => {
     const client = clientMap.get(apt.clientId);
     if (!client) return;
-    const remaining = getRemainingBalance(apt);
+    const remaining = getDebtBalance(apt);
     const sessionLabel = apt.title ? `sessão de ${apt.title}` : 'sessão';
     const msg = apt.balancePaid
       ? `Olá, ${client.name.split(' ')[0]}! Lembrando sua ${sessionLabel} no ${settings.studioName} em ${formatDateBR(apt.date)} às ${apt.startTime}. Valor já quitado. Endereço: ${settings.studioAddress}.`
@@ -327,7 +329,9 @@ export function CalendarView({
         <div className="space-y-4 divide-y divide-[#25252C]">
           {selectedDayAppointments.map((apt, idx) => {
             const client = clientMap.get(apt.clientId);
-            const remaining = getRemainingBalance(apt);
+            const debt = getDebtBalance(apt);
+            const paidBalance = getPaidBalanceAmount(apt);
+            const isFullUpfront = apt.balancePaid && apt.depositStatus !== 'pago';
             return (
               <div key={apt.id} className={idx > 0 ? 'pt-4 space-y-2.5' : 'space-y-2.5'}>
                 <div className="flex items-start justify-between gap-2">
@@ -352,15 +356,58 @@ export function CalendarView({
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between text-xs font-mono tabular-nums pt-1">
-                  <span className={apt.balancePaid ? 'text-[#4ADE80]' : 'text-[#A6A29A]'}>
-                    {apt.balancePaid
-                      ? 'Pago total'
-                      : `Sinal: ${DEPOSIT_STATUS_LABELS[apt.depositStatus]} (${formatCurrency(apt.depositAmount)})`}
-                  </span>
-                  <span className="text-[#F5F3EE] font-medium">
-                    {formatCurrency(apt.totalPrice)}
-                  </span>
+                <div className="space-y-1 text-[11px] font-mono tabular-nums pt-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#78746C]">Total</span>
+                    <span className="text-[#F5F3EE] font-medium">
+                      {formatCurrency(apt.totalPrice)}
+                    </span>
+                  </div>
+
+                  {isFullUpfront ? (
+                    <div className="text-[#4ADE80]">
+                      Valor total pago
+                      {apt.balancePaidAt ? ` em ${formatDateBR(apt.balancePaidAt)}` : ''}
+                      {apt.balanceMethod ? ` (${PAYMENT_METHOD_LABELS[apt.balanceMethod]})` : ''}
+                    </div>
+                  ) : (
+                    <>
+                      <div
+                        className={
+                          apt.depositStatus === 'pago' ? 'text-[#D4AF37]' : 'text-[#A6A29A]'
+                        }
+                      >
+                        {apt.depositStatus === 'pago' ? (
+                          <>
+                            Sinal: {formatCurrency(apt.depositAmount)}
+                            {apt.depositPaidAt ? ` · ${formatDateBR(apt.depositPaidAt)}` : ''}
+                            {apt.depositMethod
+                              ? ` (${PAYMENT_METHOD_LABELS[apt.depositMethod]})`
+                              : ''}
+                          </>
+                        ) : (
+                          `Sinal: ${DEPOSIT_STATUS_LABELS[apt.depositStatus]} (${formatCurrency(apt.depositAmount)})`
+                        )}
+                      </div>
+
+                      {paidBalance > 0 && (
+                        <div className="text-[#4ADE80]">
+                          Restante pago: {formatCurrency(paidBalance)}
+                          {apt.balancePaidAt ? ` · ${formatDateBR(apt.balancePaidAt)}` : ''}
+                          {apt.balanceMethod
+                            ? ` (${PAYMENT_METHOD_LABELS[apt.balanceMethod]})`
+                            : ''}
+                        </div>
+                      )}
+
+                      {!apt.balancePaid && debt > 0 && (
+                        <div className="flex items-center justify-between gap-2 text-[#E5B84B]">
+                          <span>Saldo devedor</span>
+                          <span className="font-medium">{formatCurrency(debt)}</span>
+                        </div>
+                      )}
+                    </>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -384,13 +431,13 @@ export function CalendarView({
                     </button>
                   )}
 
-                  {apt.depositStatus !== 'pendente' && !apt.balancePaid && remaining > 0 && (
+                  {apt.depositStatus !== 'pendente' && !apt.balancePaid && debt > 0 && (
                     <button
                       type="button"
                       onClick={() => onOpenPayment(apt, 'balance')}
                       className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded border border-[#25252C] text-[#F5F3EE] hover:border-[#D4AF37]/40 transition-colors whitespace-nowrap"
                     >
-                      <span>Receber {formatCurrency(remaining)}</span>
+                      <span>Receber {formatCurrency(debt)}</span>
                     </button>
                   )}
                 </div>
@@ -753,7 +800,7 @@ export function CalendarView({
 
                 {selectedDayPositioned.map(({ apt, topPx, heightPx, lane, totalLanes }) => {
                   const client = clientMap.get(apt.clientId);
-                  const remaining = getRemainingBalance(apt);
+                  const debt = getDebtBalance(apt);
                   const widthPct = 100 / totalLanes;
                   const leftPct = lane * widthPct;
                   const isPendingDeposit = apt.depositStatus === 'pendente';
@@ -795,12 +842,20 @@ export function CalendarView({
                           </div>
                           <div
                             className={`text-[10px] ${
-                              isPendingDeposit ? 'text-[#E5B84B]' : 'text-[#4ADE80]'
+                              apt.balancePaid
+                                ? 'text-[#4ADE80]'
+                                : isPendingDeposit
+                                  ? 'text-[#E5B84B]'
+                                  : 'text-[#D4AF37]'
                             }`}
                           >
                             {apt.balancePaid
-                              ? 'Pago total'
-                              : `Sinal: ${DEPOSIT_STATUS_LABELS[apt.depositStatus]}`}
+                              ? apt.balancePaidAt
+                                ? `Quitado · ${formatDateBR(apt.balancePaidAt)}`
+                                : 'Quitado'
+                              : apt.depositStatus === 'pago' && apt.depositPaidAt
+                                ? `Sinal · ${formatDateBR(apt.depositPaidAt)}`
+                                : `Sinal: ${DEPOSIT_STATUS_LABELS[apt.depositStatus]}`}
                           </div>
                         </div>
                       </div>
@@ -826,13 +881,13 @@ export function CalendarView({
                             >
                               Confirmar sinal
                             </button>
-                          ) : !apt.balancePaid && remaining > 0 ? (
+                          ) : !apt.balancePaid && debt > 0 ? (
                             <button
                               type="button"
                               onClick={() => onOpenPayment(apt, 'balance')}
                               className="px-2.5 py-1 text-[11px] font-medium rounded border border-[#D4AF37]/40 bg-[#1D190F] text-[#D4AF37] hover:bg-[#D4AF37] hover:text-[#0B0B0D]"
                             >
-                              Receber {formatCurrency(remaining)}
+                              Receber {formatCurrency(debt)}
                             </button>
                           ) : null}
                         </div>

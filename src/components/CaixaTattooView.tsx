@@ -30,7 +30,8 @@ import {
   formatDateISO,
   formatMonthYear,
   formatWeekdayLong,
-  getRemainingBalance,
+  getDebtBalance,
+  getPaidBalanceAmount,
   parseISODate,
   PAYMENT_METHOD_LABELS,
 } from '../utils/format';
@@ -120,13 +121,16 @@ export function CaixaTattooView({
       const clientName = clientMap.get(apt.clientId)?.name || 'Cliente';
 
       if (apt.depositStatus === 'pago' && apt.depositAmount > 0) {
+        const depDate = apt.depositPaidAt || apt.date;
         rows.push({
           id: `in_dep_${apt.id}`,
-          date: apt.depositPaidAt || apt.date,
+          date: depDate,
           kind: 'sinal',
           direction: 'in',
           title: clientName,
-          subtitle: apt.title ? `Sinal · ${apt.title}` : 'Sinal',
+          subtitle: apt.title
+            ? `Sinal pago em ${formatDateBR(depDate)} · ${apt.title}`
+            : `Sinal pago em ${formatDateBR(depDate)}`,
           category: 'Sinal recebido',
           method: apt.depositMethod,
           amount: apt.depositAmount,
@@ -134,29 +138,28 @@ export function CaixaTattooView({
         });
       }
 
-      if (apt.balancePaid) {
-        const remaining = getRemainingBalance(apt);
-        if (remaining > 0) {
-          rows.push({
-            id: `in_bal_${apt.id}`,
-            date: apt.balancePaidAt || apt.date,
-            kind: 'pagamento',
-            direction: 'in',
-            title: clientName,
-            subtitle:
-              apt.depositStatus === 'isento'
-                ? apt.title
-                  ? `Pagamento total · ${apt.title}`
-                  : 'Pagamento total'
-                : apt.title
-                  ? `Pagamento sessão · ${apt.title}`
-                  : 'Pagamento sessão',
-            category: 'Pagamento',
-            method: apt.balanceMethod,
-            amount: remaining,
-            appointment: apt,
-          });
-        }
+      const paidBalance = getPaidBalanceAmount(apt);
+      if (paidBalance > 0) {
+        const balDate = apt.balancePaidAt || apt.date;
+        const isUpfront = apt.depositStatus === 'isento';
+        rows.push({
+          id: `in_bal_${apt.id}`,
+          date: balDate,
+          kind: 'pagamento',
+          direction: 'in',
+          title: clientName,
+          subtitle: isUpfront
+            ? apt.title
+              ? `Valor total pago em ${formatDateBR(balDate)} · ${apt.title}`
+              : `Valor total pago em ${formatDateBR(balDate)}`
+            : apt.title
+              ? `${apt.balancePaid ? 'Restante pago' : 'Pagamento parcial'} em ${formatDateBR(balDate)} · ${apt.title}`
+              : `${apt.balancePaid ? 'Restante pago' : 'Pagamento parcial'} em ${formatDateBR(balDate)}`,
+          category: isUpfront ? 'Pagamento total' : 'Restante pago',
+          method: apt.balanceMethod,
+          amount: paidBalance,
+          appointment: apt,
+        });
       }
     }
 
@@ -273,7 +276,7 @@ export function CaixaTattooView({
       .filter((a) => a.status !== 'cancelado')
       .filter((a) => {
         const needsDeposit = a.depositStatus === 'pendente' && a.depositAmount > 0;
-        const needsBalance = a.depositStatus !== 'pendente' && !a.balancePaid && getRemainingBalance(a) > 0;
+        const needsBalance = a.depositStatus !== 'pendente' && !a.balancePaid && getDebtBalance(a) > 0;
         return needsDeposit || needsBalance;
       })
       .filter((a) => {
@@ -718,9 +721,9 @@ export function CaixaTattooView({
               <thead>
                 <tr className="border-b border-[#25252C] bg-[#0F0F12] text-xs font-medium text-[#A6A29A]">
                   <th className="py-3 px-4">Cliente e sessão</th>
-                  <th className="py-3 px-4">Data</th>
-                  <th className="py-3 px-4">Pendência</th>
-                  <th className="py-3 px-4 text-right">Valor</th>
+                  <th className="py-3 px-4">Sessão</th>
+                  <th className="py-3 px-4">Situação</th>
+                  <th className="py-3 px-4 text-right">Saldo devedor</th>
                   <th className="py-3 px-4 text-right">Ações</th>
                 </tr>
               </thead>
@@ -728,7 +731,7 @@ export function CaixaTattooView({
                 {pendingItems.map((apt) => {
                   const client = clientMap.get(apt.clientId);
                   const needsDeposit = apt.depositStatus === 'pendente' && apt.depositAmount > 0;
-                  const amount = needsDeposit ? apt.depositAmount : getRemainingBalance(apt);
+                  const amount = needsDeposit ? apt.depositAmount : getDebtBalance(apt);
                   return (
                     <tr key={apt.id} className="hover:bg-[#19191E] transition-colors">
                       <td className="py-3.5 px-4">
@@ -751,9 +754,18 @@ export function CaixaTattooView({
                         {formatDateBR(apt.date)} · {apt.startTime}
                       </td>
                       <td className="py-3.5 px-4 text-xs whitespace-nowrap">
-                        <span className={needsDeposit ? 'text-[#E5B84B]' : 'text-[#A6A29A]'}>
-                          {needsDeposit ? 'Sinal pendente' : 'Saldo da sessão'}
-                        </span>
+                        {needsDeposit ? (
+                          <span className="text-[#E5B84B]">Sinal pendente</span>
+                        ) : (
+                          <div className="space-y-0.5">
+                            <div className="text-[#A6A29A]">Restante em aberto</div>
+                            {apt.depositStatus === 'pago' && apt.depositPaidAt && (
+                              <div className="font-mono text-[11px] text-[#78746C] tabular-nums">
+                                Sinal pago em {formatDateBR(apt.depositPaidAt)}
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td className="py-3.5 px-4 text-right font-mono text-xs font-medium text-[#D4AF37] tabular-nums whitespace-nowrap">
                         {formatCurrency(amount)}

@@ -230,6 +230,12 @@ export async function loadUserStudioData(ownerId: string): Promise<{
     depositPaidAt: row.deposit_paid_at ? toSafeString(row.deposit_paid_at) : undefined,
     depositMethod: row.deposit_method ? normalizePaymentMethod(row.deposit_method) : undefined,
     balancePaid: Boolean(row.balance_paid),
+    balanceAmount:
+      row.synced_to_finance_ids &&
+      typeof row.synced_to_finance_ids === 'object' &&
+      typeof (row.synced_to_finance_ids as { balanceAmount?: unknown }).balanceAmount === 'number'
+        ? (row.synced_to_finance_ids as { balanceAmount: number }).balanceAmount
+        : undefined,
     balanceMethod: row.balance_method ? normalizePaymentMethod(row.balance_method) : undefined,
     balancePaidAt: row.balance_paid_at ? toSafeString(row.balance_paid_at) : undefined,
     status: VALID_APPOINTMENT_STATUS.has(row.status)
@@ -441,10 +447,14 @@ export async function saveUserStudioData(
         balance_paid_at: toSafeDate(a.balancePaidAt),
         status: VALID_APPOINTMENT_STATUS.has(a.status) ? a.status : 'agendado',
         notes: toSafeString(a.notes).slice(0, 2000),
-        synced_to_finance_ids:
-          a.syncedToFinanceIds && typeof a.syncedToFinanceIds === 'object'
+        synced_to_finance_ids: {
+          ...(a.syncedToFinanceIds && typeof a.syncedToFinanceIds === 'object'
             ? a.syncedToFinanceIds
-            : {},
+            : {}),
+          ...(typeof a.balanceAmount === 'number' && Number.isFinite(a.balanceAmount)
+            ? { balanceAmount: Math.max(0, a.balanceAmount) }
+            : {}),
+        },
         created_at: toSafeDate(a.createdAt) || todayIso,
       })),
     );

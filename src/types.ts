@@ -38,6 +38,7 @@ export interface Appointment {
   depositPaidAt?: string; // ISO date YYYY-MM-DD
   depositMethod?: PaymentMethod;
   balancePaid: boolean;
+  balanceAmount?: number;
   balanceMethod?: PaymentMethod;
   balancePaidAt?: string;
   status: AppointmentStatus;
@@ -45,6 +46,7 @@ export interface Appointment {
   syncedToFinanceIds?: {
     deposit?: boolean;
     balance?: boolean;
+    balanceAmount?: number;
   };
   createdAt: string;
 }

@@ -11,6 +11,7 @@ import { TopNav } from './components/TopNav';
 import { useStudioStore } from './hooks/useStudioStore';
 import { isClientSupabaseConfigured, supabase } from './lib/supabaseClient';
 import { Appointment, Client, NavigationTab, PaymentMethod } from './types';
+import { formatCurrency, formatDateBR } from './utils/format';
 
 const TAB_TITLES: Record<NavigationTab, { title: string; subtitle: string }> = {
   calendar: {
@@ -211,24 +212,17 @@ export default function App() {
 
   const handleConfirmPayment = (
     appointmentId: string,
+    amount: number,
     method: PaymentMethod,
     paidDate: string,
     alsoRecordInFinance: boolean,
   ) => {
     if (paymentModal.mode === 'deposit') {
-      confirmDepositPaid(appointmentId, method, paidDate, alsoRecordInFinance);
-      showToast(
-        alsoRecordInFinance
-          ? 'Sinal confirmado e lançado no Financeiro Pessoal.'
-          : 'Sinal marcado como pago.',
-      );
+      confirmDepositPaid(appointmentId, amount, method, paidDate, alsoRecordInFinance);
+      showToast(`Sinal de ${formatCurrency(amount)} registrado em ${formatDateBR(paidDate)}.`);
     } else {
-      confirmBalancePaid(appointmentId, method, paidDate, alsoRecordInFinance);
-      showToast(
-        alsoRecordInFinance
-          ? 'Saldo recebido e lançado no Financeiro Pessoal.'
-          : 'Sessão quitada e concluída.',
-      );
+      confirmBalancePaid(appointmentId, amount, method, paidDate, alsoRecordInFinance);
+      showToast(`Pagamento de ${formatCurrency(amount)} registrado em ${formatDateBR(paidDate)}.`);
     }
   };
 

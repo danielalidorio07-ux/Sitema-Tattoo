@@ -331,6 +331,7 @@ export function useStudioStore(authToken?: string | null, supabaseUserId?: strin
   const confirmDepositPaid = useCallback(
     (
       appointmentId: string,
+      amount: number,
       method: PaymentMethod,
       paidDate: string,
       alsoRecordInFinance: boolean,
@@ -339,11 +340,13 @@ export function useStudioStore(authToken?: string | null, supabaseUserId?: strin
         const apt = prev.appointments.find((a) => a.id === appointmentId);
         if (!apt) return prev;
         const client = prev.clients.find((c) => c.id === apt.clientId);
+        const safeAmount = Math.max(0, Number.isFinite(amount) ? amount : apt.depositAmount);
 
         const nextAppointments = prev.appointments.map((a) =>
           a.id === appointmentId
             ? {
                 ...a,
+                depositAmount: safeAmount,
                 depositStatus: 'pago' as const,
                 depositMethod: method,
                 depositPaidAt: paidDate,
@@ -357,14 +360,14 @@ export function useStudioStore(authToken?: string | null, supabaseUserId?: strin
         );
 
         let nextTransactions = prev.transactions;
-        if (alsoRecordInFinance && !apt.syncedToFinanceIds?.deposit && apt.depositAmount > 0) {
+        if (alsoRecordInFinance && !apt.syncedToFinanceIds?.deposit && safeAmount > 0) {
           const newTx: PersonalTransaction = {
             id: generateId('tx'),
             type: 'receita',
             description: apt.title
               ? `Sinal — ${client?.name || 'Cliente'} (${apt.title})`
               : `Sinal — ${client?.name || 'Cliente'}`,
-            amount: apt.depositAmount,
+            amount: safeAmount,
             category: 'Pró-labore Estúdio',
             date: paidDate,
             paid: true,
@@ -389,6 +392,7 @@ export function useStudioStore(authToken?: string | null, supabaseUserId?: strin
   const confirmBalancePaid = useCallback(
     (
       appointmentId: string,
+      amount: number,
       method: PaymentMethod,
       paidDate: string,
       alsoRecordInFinance: boolean,
@@ -397,33 +401,46 @@ export function useStudioStore(authToken?: string | null, supabaseUserId?: strin
         const apt = prev.appointments.find((a) => a.id === appointmentId);
         if (!apt) return prev;
         const client = prev.clients.find((c) => c.id === apt.clientId);
-        const remaining = getRemainingBalance(apt);
+        const safeAmount = Math.max(0, Number.isFinite(amount) ? amount : getRemainingBalance(apt));
+        const previousBalance =
+          typeof apt.balanceAmount === 'number' && Number.isFinite(apt.balanceAmount) && apt.balanceAmount > 0
+            ? apt.balanceAmount
+            : 0;
+        const nextBalanceAmount = previousBalance + safeAmount;
+        const depositPaid = apt.depositStatus === 'pago' ? apt.depositAmount : 0;
+        const isFullyPaid = depositPaid + nextBalanceAmount >= apt.totalPrice - 0.005;
 
         const nextAppointments = prev.appointments.map((a) =>
           a.id === appointmentId
             ? {
                 ...a,
-                balancePaid: true,
+                balancePaid: isFullyPaid,
+                balanceAmount: nextBalanceAmount,
                 balanceMethod: method,
                 balancePaidAt: paidDate,
-                status: 'concluido' as const,
+                status: isFullyPaid
+                  ? ('concluido' as const)
+                  : a.status === 'agendado'
+                    ? ('confirmado' as const)
+                    : a.status,
                 syncedToFinanceIds: {
                   ...a.syncedToFinanceIds,
                   balance: alsoRecordInFinance ? true : a.syncedToFinanceIds?.balance,
+                  balanceAmount: nextBalanceAmount,
                 },
               }
             : a,
         );
 
         let nextTransactions = prev.transactions;
-        if (alsoRecordInFinance && !apt.syncedToFinanceIds?.balance && remaining > 0) {
+        if (alsoRecordInFinance && !apt.syncedToFinanceIds?.balance && safeAmount > 0) {
           const newTx: PersonalTransaction = {
             id: generateId('tx'),
             type: 'receita',
             description: apt.title
               ? `Saldo sessão — ${client?.name || 'Cliente'} (${apt.title})`
               : `Saldo sessão — ${client?.name || 'Cliente'}`,
-            amount: remaining,
+            amount: safeAmount,
             category: 'Pró-labore Estúdio',
             date: paidDate,
             paid: true,

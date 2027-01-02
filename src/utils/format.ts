@@ -123,6 +123,29 @@ export function getRemainingBalance(appointment: Appointment): number {
   return Math.max(0, appointment.totalPrice - deducted);
 }
 
+export function getPaidBalanceAmount(appointment: Appointment): number {
+  if (
+    typeof appointment.balanceAmount === 'number' &&
+    Number.isFinite(appointment.balanceAmount) &&
+    appointment.balanceAmount >= 0
+  ) {
+    return appointment.balanceAmount;
+  }
+  return appointment.balancePaid ? getRemainingBalance(appointment) : 0;
+}
+
+export function getDebtBalance(appointment: Appointment): number {
+  if (appointment.balancePaid) return 0;
+  const depositPaid = appointment.depositStatus === 'pago' ? appointment.depositAmount : 0;
+  const partialBalance =
+    typeof appointment.balanceAmount === 'number' &&
+    Number.isFinite(appointment.balanceAmount) &&
+    appointment.balanceAmount > 0
+      ? appointment.balanceAmount
+      : 0;
+  return Math.max(0, appointment.totalPrice - depositPaid - partialBalance);
+}
+
 export function interpolateReminderTemplate(
   template: string,
   appointment: Appointment,

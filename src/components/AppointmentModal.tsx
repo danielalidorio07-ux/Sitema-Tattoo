@@ -8,7 +8,9 @@ import {
 } from '../types';
 import {
   formatCurrency,
+  formatDateBR,
   formatDateISO,
+  getPaidBalanceAmount,
   PAYMENT_METHOD_LABELS,
 } from '../utils/format';
 
@@ -38,6 +40,12 @@ function normalizePhoneKey(phone: string): string {
   return digits;
 }
 
+function parseFlexibleAmount(raw: string): number {
+  const cleaned = raw.trim().replace(',', '.');
+  const num = Number(cleaned);
+  return Number.isFinite(num) && num >= 0 ? num : 0;
+}
+
 export function AppointmentModal({
   open,
   onClose,
@@ -60,16 +68,27 @@ export function AppointmentModal({
   const [startTime, setStartTime] = useState('14:00');
   const [durationHours, setDurationHours] = useState(settings.defaultDurationHours || 3);
   const [title, setTitle] = useState('');
+
+  const [paymentScope, setPaymentScope] = useState<'sinal' | 'total'>('sinal');
   const [totalPrice, setTotalPrice] = useState('600');
   const [depositAmount, setDepositAmount] = useState('180');
-  const [paymentScope, setPaymentScope] = useState<'sinal' | 'total'>('sinal');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('pix');
+  const [depositPaidAt, setDepositPaidAt] = useState(formatDateISO(new Date()));
+  const [depositMethod, setDepositMethod] = useState<PaymentMethod>('pix');
+
+  // Remaining balance payment fields (used when editing/recording restante under Sinal or Valor total)
+  const [recordBalance, setRecordBalance] = useState(false);
+  const [balanceAmount, setBalanceAmount] = useState('');
+  const [balancePaidAt, setBalancePaidAt] = useState(formatDateISO(new Date()));
+  const [balanceMethod, setBalanceMethod] = useState<PaymentMethod>('pix');
+
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
     if (!open) return;
+    const todayISO = formatDateISO(new Date());
     setError('');
+
     if (editingAppointment) {
       const existing = clients.find((c) => c.id === editingAppointment.clientId);
       setMatchedClientId(existing?.id || '');
@@ -81,6 +100,7 @@ export function AppointmentModal({
       setDurationHours(editingAppointment.durationHours);
       setTitle(editingAppointment.title);
       setTotalPrice(String(editingAppointment.totalPrice));
+
       const defaultDeposit =
         editingAppointment.depositAmount > 0
           ? editingAppointment.depositAmount
@@ -88,13 +108,27 @@ export function AppointmentModal({
               (editingAppointment.totalPrice * (settings.defaultDepositPercent || 30)) / 100,
             );
       setDepositAmount(String(defaultDeposit));
-      const isFullPaid =
-        editingAppointment.balancePaid ||
-        (editingAppointment.depositStatus === 'pago' &&
-          editingAppointment.totalPrice > 0 &&
-          editingAppointment.depositAmount >= editingAppointment.totalPrice);
-      setPaymentScope(isFullPaid ? 'total' : 'sinal');
-      setPaymentMethod(
+      setDepositPaidAt(editingAppointment.depositPaidAt || todayISO);
+      setDepositMethod(editingAppointment.depositMethod || 'pix');
+
+      const paidBal = getPaidBalanceAmount(editingAppointment);
+      const hasSplitHistory =
+        editingAppointment.depositStatus === 'pago' &&
+        editingAppointment.depositAmount > 0 &&
+        editingAppointment.depositAmount < editingAppointment.totalPrice;
+      const isUpfrontFull = editingAppointment.balancePaid && !hasSplitHistory;
+
+      setPaymentScope(isUpfrontFull ? 'total' : 'sinal');
+      setRecordBalance(Boolean(editingAppointment.balancePaid || paidBal > 0));
+      setBalanceAmount(
+        paidBal > 0
+          ? String(paidBal)
+          : isUpfrontFull
+            ? String(editingAppointment.totalPrice)
+            : '',
+      );
+      setBalancePaidAt(editingAppointment.balancePaidAt || todayISO);
+      setBalanceMethod(
         editingAppointment.balanceMethod || editingAppointment.depositMethod || 'pix',
       );
       setNotes(editingAppointment.notes || '');
@@ -106,7 +140,7 @@ export function AppointmentModal({
       setClientPhone(preset?.phone || '');
       setClientName(preset?.name || '');
       setClientInstagram(preset?.instagram || '');
-      setDate(initialDate || formatDateISO(new Date()));
+      setDate(initialDate || todayISO);
       setStartTime(initialTime || '14:00');
       setDurationHours(settings.defaultDurationHours || 3);
       setTitle('');
@@ -115,8 +149,13 @@ export function AppointmentModal({
       setDepositAmount(
         String(Math.round((defaultTotal * (settings.defaultDepositPercent || 30)) / 100)),
       );
+      setDepositPaidAt(todayISO);
+      setDepositMethod('pix');
+      setRecordBalance(false);
+      setBalanceAmount('');
+      setBalancePaidAt(todayISO);
+      setBalanceMethod('pix');
       setPaymentScope('sinal');
-      setPaymentMethod('pix');
       setNotes('');
     }
   }, [open, editingAppointment, initialDate, initialTime, initialClientId, clients, settings]);
@@ -145,13 +184,33 @@ export function AppointmentModal({
     ? clients.find((c) => c.id === matchedClientId)
     : undefined;
 
-  const numericTotal = Math.max(0, Number(totalPrice) || 0);
-  const numericDeposit = Math.max(0, Number(depositAmount) || 0);
+  const numericTotal = parseFlexibleAmount(totalPrice);
+  const numericDeposit = parseFlexibleAmount(depositAmount);
+  const numericBalance = parseFlexibleAmount(balanceAmount);
+
+  const clampedDeposit = Math.min(numericTotal, numericDeposit);
+  const effectiveBalance = paymentScope === 'sinal' && recordBalance ? numericBalance : 0;
   const remaining =
-    paymentScope === 'total' ? 0 : Math.max(0, numericTotal - numericDeposit);
+    paymentScope === 'total'
+      ? 0
+      : Math.max(0, numericTotal - clampedDeposit - effectiveBalance);
+
+  const preserveSplitOnTotal =
+    paymentScope === 'total' &&
+    editingAppointment?.depositStatus === 'pago' &&
+    editingAppointment.depositAmount > 0 &&
+    editingAppointment.depositAmount < numericTotal;
 
   const applyDepositPercent = (pct: number) => {
     setDepositAmount(String(Math.round((numericTotal * pct) / 100)));
+  };
+
+  const handleToggleRecordBalance = (checked: boolean) => {
+    setRecordBalance(checked);
+    if (checked && !balanceAmount.trim()) {
+      const pendingBal = Math.max(0, numericTotal - clampedDeposit);
+      setBalanceAmount(pendingBal > 0 ? String(pendingBal) : '');
+    }
   };
 
   const handleSubmit = (e: FormEvent) => {
@@ -187,51 +246,86 @@ export function AppointmentModal({
     }
 
     const todayISO = formatDateISO(new Date());
-    const preserveSplitHistory =
-      paymentScope === 'total' &&
-      editingAppointment?.depositStatus === 'pago' &&
-      editingAppointment.depositAmount > 0 &&
-      editingAppointment.depositAmount < numericTotal;
 
-    const nextFields =
-      paymentScope === 'total'
-        ? preserveSplitHistory
-          ? {
-              depositAmount: editingAppointment.depositAmount,
-              depositStatus: 'pago' as const,
-              depositPaidAt: editingAppointment.depositPaidAt || todayISO,
-              depositMethod: editingAppointment.depositMethod || paymentMethod,
-              balancePaid: true,
-              balanceMethod: editingAppointment.balanceMethod || paymentMethod,
-              balancePaidAt: editingAppointment.balancePaidAt || todayISO,
-              status:
-                editingAppointment.status === 'concluido'
-                  ? ('concluido' as const)
-                  : ('confirmado' as const),
-            }
-          : {
-              depositAmount: 0,
-              depositStatus: 'isento' as const,
-              depositPaidAt: undefined,
-              depositMethod: undefined,
-              balancePaid: true,
-              balanceMethod: paymentMethod,
-              balancePaidAt: editingAppointment?.balancePaidAt || todayISO,
-              status:
-                editingAppointment?.status === 'concluido'
-                  ? ('concluido' as const)
-                  : ('confirmado' as const),
-            }
-        : {
-            depositAmount: Math.min(numericTotal, numericDeposit),
-            depositStatus: 'pago' as const,
-            depositPaidAt: editingAppointment?.depositPaidAt || todayISO,
-            depositMethod: paymentMethod,
-            balancePaid: false,
-            balanceMethod: undefined,
-            balancePaidAt: undefined,
-            status: 'confirmado' as const,
-          };
+    let nextFields: Pick<
+      Appointment,
+      | 'totalPrice'
+      | 'depositAmount'
+      | 'depositStatus'
+      | 'depositPaidAt'
+      | 'depositMethod'
+      | 'balancePaid'
+      | 'balanceAmount'
+      | 'balanceMethod'
+      | 'balancePaidAt'
+      | 'status'
+      | 'syncedToFinanceIds'
+    >;
+
+    if (paymentScope === 'total') {
+      if (preserveSplitOnTotal && editingAppointment) {
+        const splitBal = Math.max(0, numericTotal - editingAppointment.depositAmount);
+        nextFields = {
+          totalPrice: numericTotal,
+          depositAmount: editingAppointment.depositAmount,
+          depositStatus: 'pago',
+          depositPaidAt: editingAppointment.depositPaidAt || todayISO,
+          depositMethod: editingAppointment.depositMethod || depositMethod,
+          balancePaid: true,
+          balanceAmount: splitBal,
+          balanceMethod,
+          balancePaidAt: balancePaidAt || todayISO,
+          status:
+            editingAppointment.status === 'concluido' ? 'concluido' : 'confirmado',
+          syncedToFinanceIds: {
+            ...(editingAppointment.syncedToFinanceIds || {}),
+            balanceAmount: splitBal,
+          },
+        };
+      } else {
+        nextFields = {
+          totalPrice: numericTotal,
+          depositAmount: 0,
+          depositStatus: 'isento',
+          depositPaidAt: undefined,
+          depositMethod: undefined,
+          balancePaid: true,
+          balanceAmount: numericTotal,
+          balanceMethod,
+          balancePaidAt: balancePaidAt || todayISO,
+          status:
+            editingAppointment?.status === 'concluido' ? 'concluido' : 'confirmado',
+          syncedToFinanceIds: {
+            ...(editingAppointment?.syncedToFinanceIds || {}),
+            balanceAmount: numericTotal,
+          },
+        };
+      }
+    } else {
+      const hasBalancePayment = recordBalance && numericBalance > 0;
+      const isFullyPaid =
+        hasBalancePayment && clampedDeposit + numericBalance >= numericTotal - 0.005;
+      nextFields = {
+        totalPrice: numericTotal,
+        depositAmount: clampedDeposit,
+        depositStatus: 'pago',
+        depositPaidAt: depositPaidAt || todayISO,
+        depositMethod,
+        balancePaid: isFullyPaid,
+        balanceAmount: hasBalancePayment ? numericBalance : 0,
+        balanceMethod: hasBalancePayment ? balanceMethod : undefined,
+        balancePaidAt: hasBalancePayment ? balancePaidAt || todayISO : undefined,
+        status: isFullyPaid
+          ? editingAppointment?.status === 'concluido'
+            ? 'concluido'
+            : 'confirmado'
+          : 'confirmado',
+        syncedToFinanceIds: {
+          ...(editingAppointment?.syncedToFinanceIds || {}),
+          balanceAmount: hasBalancePayment ? numericBalance : 0,
+        },
+      };
+    }
 
     onSaveAppointment({
       id: editingAppointment?.id,
@@ -240,10 +334,8 @@ export function AppointmentModal({
       startTime,
       durationHours: Math.max(0.5, Number(durationHours) || 1),
       title: title.trim(),
-      totalPrice: numericTotal,
       ...nextFields,
       notes: notes.trim(),
-      syncedToFinanceIds: editingAppointment?.syncedToFinanceIds,
     });
 
     onClose();
@@ -287,13 +379,9 @@ export function AppointmentModal({
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-[#D4AF37]">Cliente</span>
               {matchedClient ? (
-                <span className="text-xs text-[#4ADE80]">
-                  Cliente já cadastrado
-                </span>
+                <span className="text-xs text-[#4ADE80]">Cliente já cadastrado</span>
               ) : clientPhone.trim() && clientName.trim() ? (
-                <span className="text-xs text-[#78746C]">
-                  Será salvo na aba Clientes
-                </span>
+                <span className="text-xs text-[#78746C]">Será salvo na aba Clientes</span>
               ) : (
                 <span className="text-xs text-[#78746C]">
                   Digite o telefone para buscar automaticamente
@@ -388,8 +476,8 @@ export function AppointmentModal({
 
           <div className="border-t border-[#25252C]" />
 
-          {/* Valores e pagamento recebido */}
-          <div className="space-y-3">
+          {/* Valores e pagamento */}
+          <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-medium text-[#D4AF37]">Valores e pagamento</span>
               {paymentScope === 'sinal' && (
@@ -413,81 +501,215 @@ export function AppointmentModal({
               <button
                 type="button"
                 onClick={() => setPaymentScope('sinal')}
-                className={`px-3.5 py-1.5 rounded-sm font-medium transition-colors whitespace-nowrap ${
+                className={`px-4 py-1.5 rounded-sm font-medium transition-colors whitespace-nowrap ${
                   paymentScope === 'sinal'
                     ? 'bg-[#D4AF37] text-[#0B0B0D]'
                     : 'text-[#A6A29A] hover:text-[#F5F3EE]'
                 }`}
               >
-                Pagou sinal
+                Sinal
               </button>
               <button
                 type="button"
                 onClick={() => setPaymentScope('total')}
-                className={`px-3.5 py-1.5 rounded-sm font-medium transition-colors whitespace-nowrap ${
+                className={`px-4 py-1.5 rounded-sm font-medium transition-colors whitespace-nowrap ${
                   paymentScope === 'total'
                     ? 'bg-[#D4AF37] text-[#0B0B0D]'
                     : 'text-[#A6A29A] hover:text-[#F5F3EE]'
                 }`}
               >
-                Pagou valor total
+                Valor total
               </button>
             </div>
 
-            <div
-              className={`grid grid-cols-1 gap-3 ${
-                paymentScope === 'sinal' ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
-              }`}
-            >
-              <div>
-                <label className={labelClass}>Valor total (R$)</label>
-                <input
-                  type="number"
-                  min="0"
-                  step="10"
-                  value={totalPrice}
-                  onChange={(e) => setTotalPrice(e.target.value)}
-                  className={`${inputClass} font-mono tabular-nums`}
-                />
+            {paymentScope === 'sinal' ? (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className={labelClass}>Valor total (R$)</label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={totalPrice}
+                      onChange={(e) => setTotalPrice(e.target.value)}
+                      placeholder="0,00"
+                      className={`${inputClass} font-mono tabular-nums`}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass}>Valor do sinal pago (R$)</label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={depositAmount}
+                      onChange={(e) => setDepositAmount(e.target.value)}
+                      placeholder="Ex: 357"
+                      className={`${inputClass} font-mono tabular-nums`}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass}>Data do pagamento do sinal</label>
+                    <input
+                      type="date"
+                      value={depositPaidAt}
+                      onChange={(e) => setDepositPaidAt(e.target.value)}
+                      required
+                      className={`${inputClass} font-mono tabular-nums`}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass}>Forma de pagamento do sinal</label>
+                    <select
+                      value={depositMethod}
+                      onChange={(e) => setDepositMethod(e.target.value as PaymentMethod)}
+                      className={inputClass}
+                    >
+                      {Object.entries(PAYMENT_METHOD_LABELS).map(([k, v]) => (
+                        <option key={k} value={k}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Registro opcional do pagamento do restante */}
+                <div className="rounded-md border border-[#25252C] bg-[#0F0F12] p-3.5 space-y-3">
+                  <label className="flex items-center gap-2.5 text-xs font-medium text-[#F5F3EE] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={recordBalance}
+                      onChange={(e) => handleToggleRecordBalance(e.target.checked)}
+                      className="accent-[#D4AF37] h-4 w-4 rounded"
+                    />
+                    <span>Registrar pagamento do restante</span>
+                  </label>
+
+                  {recordBalance && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                      <div>
+                        <label className={labelClass}>Valor pago (R$)</label>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={balanceAmount}
+                          onChange={(e) => setBalanceAmount(e.target.value)}
+                          placeholder="0,00"
+                          className={`${inputClass} font-mono tabular-nums`}
+                        />
+                      </div>
+                      <div>
+                        <label className={labelClass}>Data do pagamento</label>
+                        <input
+                          type="date"
+                          value={balancePaidAt}
+                          onChange={(e) => setBalancePaidAt(e.target.value)}
+                          required
+                          className={`${inputClass} font-mono tabular-nums`}
+                        />
+                      </div>
+                      <div>
+                        <label className={labelClass}>Forma de pagamento</label>
+                        <select
+                          value={balanceMethod}
+                          onChange={(e) => setBalanceMethod(e.target.value as PaymentMethod)}
+                          className={inputClass}
+                        >
+                          {Object.entries(PAYMENT_METHOD_LABELS).map(([k, v]) => (
+                            <option key={k} value={k}>
+                              {v}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
-              {paymentScope === 'sinal' && (
-                <div>
-                  <label className={labelClass}>Valor do sinal pago (R$)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="10"
-                    value={depositAmount}
-                    onChange={(e) => setDepositAmount(e.target.value)}
-                    className={`${inputClass} font-mono tabular-nums`}
-                  />
+            ) : (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className={labelClass}>Valor pago (R$)</label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={totalPrice}
+                      onChange={(e) => setTotalPrice(e.target.value)}
+                      placeholder="0,00"
+                      className={`${inputClass} font-mono tabular-nums`}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass}>Data do pagamento</label>
+                    <input
+                      type="date"
+                      value={balancePaidAt}
+                      onChange={(e) => setBalancePaidAt(e.target.value)}
+                      required
+                      className={`${inputClass} font-mono tabular-nums`}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass}>Forma de pagamento</label>
+                    <select
+                      value={balanceMethod}
+                      onChange={(e) => setBalanceMethod(e.target.value as PaymentMethod)}
+                      className={inputClass}
+                    >
+                      {Object.entries(PAYMENT_METHOD_LABELS).map(([k, v]) => (
+                        <option key={k} value={k}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                {preserveSplitOnTotal && editingAppointment && (
+                  <div className="text-xs text-[#A6A29A] font-mono tabular-nums">
+                    Sinal já registrado: {formatCurrency(editingAppointment.depositAmount)}
+                    {editingAppointment.depositPaidAt
+                      ? ` em ${formatDateBR(editingAppointment.depositPaidAt)}`
+                      : ''}
+                    {editingAppointment.depositMethod
+                      ? ` (${PAYMENT_METHOD_LABELS[editingAppointment.depositMethod]})`
+                      : ''}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="space-y-1.5 pt-2.5 text-xs border-t border-[#25252C]/70">
+              <div className="flex items-center justify-between">
+                <span className="text-[#A6A29A]">Saldo devedor</span>
+                <span
+                  className={`font-mono text-sm font-medium tabular-nums ${
+                    remaining <= 0.005 ? 'text-[#4ADE80]' : 'text-[#E5B84B]'
+                  }`}
+                >
+                  {remaining <= 0.005 ? 'Quitado (R$ 0,00)' : formatCurrency(remaining)}
+                </span>
+              </div>
+              {paymentScope === 'sinal' && depositPaidAt && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#78746C] font-mono tabular-nums">
+                  <span>
+                    Sinal: {formatCurrency(clampedDeposit)} em {formatDateBR(depositPaidAt)} (
+                    {PAYMENT_METHOD_LABELS[depositMethod]})
+                  </span>
+                  {recordBalance && numericBalance > 0 && balancePaidAt && (
+                    <span className="text-[#4ADE80]">
+                      Restante: {formatCurrency(numericBalance)} em {formatDateBR(balancePaidAt)} (
+                      {PAYMENT_METHOD_LABELS[balanceMethod]})
+                    </span>
+                  )}
                 </div>
               )}
-              <div>
-                <label className={labelClass}>Forma de pagamento</label>
-                <select
-                  value={paymentMethod}
-                  onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
-                  className={inputClass}
-                >
-                  {Object.entries(PAYMENT_METHOD_LABELS).map(([k, v]) => (
-                    <option key={k} value={k}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between pt-2 text-xs border-t border-[#25252C]/70">
-              <span className="text-[#A6A29A]">Saldo restante no dia da sessão</span>
-              <span
-                className={`font-mono text-sm font-medium tabular-nums ${
-                  remaining === 0 ? 'text-[#4ADE80]' : 'text-[#F5F3EE]'
-                }`}
-              >
-                {remaining === 0 ? 'Quitado (R$ 0,00)' : formatCurrency(remaining)}
-              </span>
+              {paymentScope === 'total' && balancePaidAt && (
+                <div className="text-[11px] text-[#4ADE80] font-mono tabular-nums">
+                  Valor total pago: {formatCurrency(numericTotal)} em {formatDateBR(balancePaidAt)} (
+                  {PAYMENT_METHOD_LABELS[balanceMethod]})
+                </div>
+              )}
             </div>
           </div>
 

@@ -6,6 +6,8 @@ import {
   formatCurrency,
   formatDateBR,
   formatPhoneBR,
+  getDebtBalance,
+  PAYMENT_METHOD_LABELS,
   STATUS_LABELS,
 } from '../utils/format';
 
@@ -248,25 +250,52 @@ export function ClientsView({
                 <p className="text-xs text-[#78746C]">Nenhuma sessão registrada ainda.</p>
               ) : (
                 <div className="divide-y divide-[#25252C]">
-                  {selectedApts.map((apt) => (
-                    <div
-                      key={apt.id}
-                      className="py-3 flex flex-wrap items-center justify-between gap-2 text-xs"
-                    >
-                      <div>
-                        <div className="text-sm font-medium text-[#F5F3EE]">
-                          {apt.title || 'Sessão de tatuagem'}
+                  {selectedApts.map((apt) => {
+                    const debt = getDebtBalance(apt);
+                    return (
+                      <div
+                        key={apt.id}
+                        className="py-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="space-y-0.5">
+                          <div className="text-sm font-medium text-[#F5F3EE]">
+                            {apt.title || 'Sessão de tatuagem'}
+                          </div>
+                          <div className="text-[#78746C]">
+                            {formatDateBR(apt.date)} · {apt.startTime}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] tabular-nums">
+                            {apt.depositStatus === 'pago' && apt.depositPaidAt && (
+                              <span className="text-[#D4AF37]">
+                                Sinal: {formatDateBR(apt.depositPaidAt)}
+                                {apt.depositMethod
+                                  ? ` (${PAYMENT_METHOD_LABELS[apt.depositMethod]})`
+                                  : ''}
+                              </span>
+                            )}
+                            {apt.balancePaid && apt.balancePaidAt && (
+                              <span className="text-[#4ADE80]">
+                                {apt.depositStatus === 'isento' ? 'Valor total' : 'Restante'}:{' '}
+                                {formatDateBR(apt.balancePaidAt)}
+                                {apt.balanceMethod
+                                  ? ` (${PAYMENT_METHOD_LABELS[apt.balanceMethod]})`
+                                  : ''}
+                              </span>
+                            )}
+                            {!apt.balancePaid && debt > 0 && (
+                              <span className="text-[#E5B84B]">
+                                Saldo devedor: {formatCurrency(debt)}
+                              </span>
+                            )}
+                          </div>
                         </div>
-                        <div className="text-[#78746C] mt-0.5">
-                          {formatDateBR(apt.date)} · {apt.startTime}
+                        <div className="text-right font-mono tabular-nums">
+                          <div className="text-[#F5F3EE]">{formatCurrency(apt.totalPrice)}</div>
+                          <div className="text-[#A6A29A]">{STATUS_LABELS[apt.status]}</div>
                         </div>
                       </div>
-                      <div className="text-right font-mono tabular-nums">
-                        <div className="text-[#F5F3EE]">{formatCurrency(apt.totalPrice)}</div>
-                        <div className="text-[#A6A29A]">{STATUS_LABELS[apt.status]}</div>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
