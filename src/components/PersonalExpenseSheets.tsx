@@ -22,9 +22,9 @@ export function PersonalExpenseSheets({
   const currentMonthPrefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   const todayDay = now.getDate();
 
-  // Quick-add partial spend popover state for variable rows
-  const [addingRowId, setAddingRowId] = useState<string | null>(null);
-  const [addValue, setAddValue] = useState('');
+  // Direct always-ready "add to total" inputs keyed by variable row id
+  const [addInputs, setAddInputs] = useState<Record<string, string>>({});
+  const [editingSpentId, setEditingSpentId] = useState<string | null>(null);
 
   // Fixed expense handlers
   const updateFixedRow = (id: string, patch: Partial<FixedExpenseRow>) => {
@@ -87,17 +87,15 @@ export function PersonalExpenseSheets({
     onChangeSheet({ ...sheet, variable: sheet.variable.filter((r) => r.id !== id) });
   };
 
-  const handleQuickAddSubmit = (e: FormEvent, row: VariableExpenseRow) => {
+  const handleAddSpend = (e: FormEvent, row: VariableExpenseRow) => {
     e.preventDefault();
-    const numeric = Number(String(addValue).replace(',', '.'));
+    const raw = (addInputs[row.id] || '').trim().replace(',', '.');
+    const numeric = Number(raw);
     if (!Number.isFinite(numeric) || numeric <= 0) {
-      setAddingRowId(null);
-      setAddValue('');
       return;
     }
-    updateVariableRow(row.id, { spent: Number((row.spent + numeric).toFixed(2)) });
-    setAddingRowId(null);
-    setAddValue('');
+    updateVariableRow(row.id, { spent: Number(((row.spent || 0) + numeric).toFixed(2)) });
+    setAddInputs((prev) => ({ ...prev, [row.id]: '' }));
   };
 
   // Subtotals
@@ -112,12 +110,7 @@ export function PersonalExpenseSheets({
   );
   const fixedPendingCount = sheet.fixed.filter((r) => !r.paid).length;
 
-  const varPlanned = sheet.variable.reduce((s, r) => s + (r.planned || 0), 0);
   const varSpent = sheet.variable.reduce((s, r) => s + (r.spent || 0), 0);
-  const varRemaining = sheet.variable.reduce(
-    (s, r) => s + Math.max(0, (r.planned || 0) - (r.spent || 0)),
-    0,
-  );
 
   const cellInputText =
     'w-full bg-transparent px-2 py-1.5 text-sm text-[#F5F3EE] rounded border border-transparent hover:border-[#2E2E38] focus:border-[#D4AF37] focus:bg-[#0B0B0D] focus:outline-none transition-colors';
@@ -284,7 +277,8 @@ export function PersonalExpenseSheets({
               Despesas variáveis
             </h3>
             <p className="text-xs text-[#78746C]">
-              Edite o valor ou use o botão <strong className="text-[#D4AF37]">+</strong> para somar cada gasto do dia
+              Digite um gasto e aperte <strong className="text-[#D4AF37]">Enter</strong> (ou{' '}
+              <strong className="text-[#D4AF37]">+</strong>) para somar automaticamente ao total · clique no total se quiser corrigir
             </p>
           </div>
           <button
@@ -298,18 +292,15 @@ export function PersonalExpenseSheets({
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[680px]">
+          <table className="w-full text-left border-collapse min-w-[520px]">
             <thead>
               <tr className="border-b border-[#25252C] bg-[#111115] text-[11px] font-medium text-[#A6A29A]">
                 <th className="py-2.5 px-3 border-r border-[#25252C]">Nome da despesa</th>
-                <th className="py-2.5 px-3 border-r border-[#25252C] w-36 text-right">
-                  Valor (R$)
-                </th>
-                <th className="py-2.5 px-3 border-r border-[#25252C] w-48 text-right">
-                  Já gasto (R$)
+                <th className="py-2.5 px-3 border-r border-[#25252C] w-44 text-right">
+                  Somar gasto
                 </th>
                 <th className="py-2.5 px-3 border-r border-[#25252C] w-40 text-right">
-                  Falta pagar
+                  Valor total
                 </th>
                 <th className="py-2.5 px-2 w-10" aria-label="Excluir" />
               </tr>
@@ -317,14 +308,14 @@ export function PersonalExpenseSheets({
             <tbody className="divide-y divide-[#25252C]">
               {sheet.variable.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-8 text-center text-xs text-[#78746C]">
+                  <td colSpan={4} className="py-8 text-center text-xs text-[#78746C]">
                     Nenhuma despesa variável adicionada. Clique em &quot;Adicionar linha&quot;.
                   </td>
                 </tr>
               ) : (
                 sheet.variable.map((row) => {
-                  const remaining = (row.planned || 0) - (row.spent || 0);
-                  const isAdding = addingRowId === row.id;
+                  const isEditingTotal = editingSpentId === row.id;
+                  const draft = addInputs[row.id] || '';
                   return (
                     <tr key={row.id} className="hover:bg-[#19191E] transition-colors">
                       <td className="px-1.5 py-1 border-r border-[#25252C]">
@@ -337,90 +328,59 @@ export function PersonalExpenseSheets({
                         />
                       </td>
                       <td className="px-1.5 py-1 border-r border-[#25252C]">
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          value={row.planned}
-                          aria-label={`Valor previsto de ${row.name}`}
-                          onChange={(e) =>
-                            updateVariableRow(row.id, { planned: Number(e.target.value) || 0 })
-                          }
-                          className={cellInputNum}
-                        />
-                      </td>
-                      <td className="px-1.5 py-1 border-r border-[#25252C]">
-                        {isAdding ? (
-                          <form
-                            onSubmit={(e) => handleQuickAddSubmit(e, row)}
-                            className="flex items-center gap-1"
+                        <form
+                          onSubmit={(e) => handleAddSpend(e, row)}
+                          className="flex items-center gap-1"
+                        >
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            value={draft}
+                            onChange={(e) =>
+                              setAddInputs((prev) => ({ ...prev, [row.id]: e.target.value }))
+                            }
+                            placeholder="+ 0,00"
+                            aria-label={`Somar novo gasto em ${row.name}`}
+                            className="w-full rounded border border-[#25252C] bg-[#0B0B0D] px-2 py-1 text-right font-mono text-xs text-[#F5F3EE] placeholder-[#55524C] tabular-nums focus:border-[#D4AF37] focus:outline-none transition-colors"
+                          />
+                          <button
+                            type="submit"
+                            title={`Somar gasto em ${row.name}`}
+                            aria-label={`Somar gasto em ${row.name}`}
+                            className="p-1.5 rounded bg-[#D4AF37] text-[#0B0B0D] hover:bg-[#E5C35A] transition-colors shrink-0"
                           >
-                            <input
-                              type="number"
-                              step="0.01"
-                              min="0.01"
-                              autoFocus
-                              value={addValue}
-                              onChange={(e) => setAddValue(e.target.value)}
-                              placeholder="Somar..."
-                              className="w-full rounded border border-[#D4AF37] bg-[#0B0B0D] px-2 py-1 text-right font-mono text-xs text-[#F5F3EE] tabular-nums focus:outline-none"
-                            />
-                            <button
-                              type="submit"
-                              className="px-2 py-1 text-[11px] font-semibold bg-[#D4AF37] text-[#0B0B0D] rounded shrink-0"
-                            >
-                              OK
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setAddingRowId(null);
-                                setAddValue('');
-                              }}
-                              className="px-1.5 py-1 text-[11px] text-[#A6A29A]"
-                            >
-                              ×
-                            </button>
-                          </form>
-                        ) : (
-                          <div className="flex items-center gap-1">
-                            <input
-                              type="number"
-                              min="0"
-                              step="0.01"
-                              value={row.spent}
-                              aria-label={`Valor gasto de ${row.name}`}
-                              onChange={(e) =>
-                                updateVariableRow(row.id, { spent: Number(e.target.value) || 0 })
-                              }
-                              className={cellInputNum}
-                            />
-                            <button
-                              type="button"
-                              title={`Somar novo gasto em ${row.name}`}
-                              onClick={() => {
-                                setAddingRowId(row.id);
-                                setAddValue('');
-                              }}
-                              className="p-1 rounded border border-[#25252C] text-[#D4AF37] hover:border-[#D4AF37]/60 hover:bg-[#1D190F] transition-colors shrink-0"
-                            >
-                              <Plus className="h-3 w-3" />
-                            </button>
-                          </div>
-                        )}
+                            <Plus className="h-3 w-3" />
+                          </button>
+                        </form>
                       </td>
-                      <td
-                        className={`px-3 py-2 border-r border-[#25252C] text-right font-mono text-xs tabular-nums whitespace-nowrap ${
-                          remaining < 0
-                            ? 'text-[#F87171]'
-                            : remaining === 0 && row.planned > 0
-                              ? 'text-[#4ADE80]'
-                              : 'text-[#D4AF37]'
-                        }`}
-                      >
-                        {remaining < 0
-                          ? `Excedeu ${formatCurrency(Math.abs(remaining))}`
-                          : formatCurrency(remaining)}
+                      <td className="px-1.5 py-1 border-r border-[#25252C] text-right">
+                        {isEditingTotal ? (
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            autoFocus
+                            value={row.spent}
+                            aria-label={`Corrigir valor total de ${row.name}`}
+                            onChange={(e) =>
+                              updateVariableRow(row.id, { spent: Number(e.target.value) || 0 })
+                            }
+                            onBlur={() => setEditingSpentId(null)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === 'Escape') setEditingSpentId(null);
+                            }}
+                            className="w-full rounded border border-[#D4AF37] bg-[#0B0B0D] px-2 py-1 text-right font-mono text-xs text-[#F5F3EE] tabular-nums focus:outline-none"
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setEditingSpentId(row.id)}
+                            title="Clique para corrigir o total"
+                            className="w-full px-2 py-1 text-right font-mono text-xs font-medium text-[#D4AF37] tabular-nums rounded hover:bg-[#0B0B0D] transition-colors whitespace-nowrap"
+                          >
+                            {formatCurrency(row.spent || 0)}
+                          </button>
+                        )}
                       </td>
                       <td className="px-1 py-1 text-center">
                         <button
@@ -439,21 +399,11 @@ export function PersonalExpenseSheets({
             </tbody>
             <tfoot>
               <tr className="border-t border-[#25252C] bg-[#0F0F12] font-mono text-xs tabular-nums">
-                <td className="py-2.5 px-3 font-sans font-medium text-[#A6A29A]">
+                <td colSpan={2} className="py-2.5 px-3 font-sans font-medium text-[#A6A29A]">
                   Subtotal variáveis
                 </td>
-                <td className="py-2.5 px-3 text-right text-[#F5F3EE] font-medium">
-                  {formatCurrency(varPlanned)}
-                </td>
-                <td className="py-2.5 px-3 text-right text-[#F5F3EE] font-medium">
+                <td className="py-2.5 px-3 text-right text-[#D4AF37] font-medium">
                   {formatCurrency(varSpent)}
-                </td>
-                <td
-                  className={`py-2.5 px-3 text-right font-medium ${
-                    varRemaining < 0 ? 'text-[#F87171]' : 'text-[#D4AF37]'
-                  }`}
-                >
-                  {formatCurrency(varRemaining)}
                 </td>
                 <td />
               </tr>

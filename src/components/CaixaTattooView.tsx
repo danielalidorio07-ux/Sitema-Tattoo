@@ -3,8 +3,6 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   Check,
-  ChevronLeft,
-  ChevronRight,
   Download,
   MessageCircle,
   Plus,
@@ -20,10 +18,8 @@ import {
   StudioExpenseCategory,
   StudioSettings,
 } from '../types';
-import { DatePickerPopover } from './DatePickerPopover';
 import { DateRangePickerPopover, getMonthRange } from './DateRangePickerPopover';
 import {
-  addDays,
   buildWhatsAppUrl,
   downloadTextFile,
   formatCurrency,
@@ -37,7 +33,6 @@ import {
   PAYMENT_METHOD_LABELS,
 } from '../utils/format';
 
-type PeriodMode = 'month' | 'day' | 'range';
 type FlowFilter = 'tudo' | 'entradas' | 'saidas' | 'pendentes';
 
 interface CashEntry {
@@ -91,14 +86,12 @@ export function CaixaTattooView({
   const now = new Date();
   const todayIso = formatDateISO(now);
   const currentMonthPrefix = todayIso.slice(0, 7);
+  const thisMonthRange = getMonthRange(now.getFullYear(), now.getMonth());
+  const lastMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const lastMonthRange = getMonthRange(lastMonthDate.getFullYear(), lastMonthDate.getMonth());
 
-  const [periodMode, setPeriodMode] = useState<PeriodMode>('month');
-  const [cursorYear, setCursorYear] = useState(now.getFullYear());
-  const [cursorMonth, setCursorMonth] = useState(now.getMonth());
-  const [selectedDay, setSelectedDay] = useState(todayIso);
-  const [rangeStart, setRangeStart] = useState(addDays(todayIso, -6));
-  const [rangeEnd, setRangeEnd] = useState(todayIso);
-  const [rangeOpenSignal, setRangeOpenSignal] = useState(0);
+  const [rangeStart, setRangeStart] = useState(thisMonthRange.start);
+  const [rangeEnd, setRangeEnd] = useState(thisMonthRange.end);
   const [flowFilter, setFlowFilter] = useState<FlowFilter>('tudo');
   const [search, setSearch] = useState('');
 
@@ -130,9 +123,7 @@ export function CaixaTattooView({
           kind: 'sinal',
           direction: 'in',
           title: clientName,
-          subtitle: apt.title
-            ? `Sinal pago em ${formatDateBR(depDate)} · ${apt.title}`
-            : `Sinal pago em ${formatDateBR(depDate)}`,
+          subtitle: 'Sinal',
           category: 'Sinal recebido',
           method: apt.depositMethod,
           amount: apt.depositAmount,
@@ -192,11 +183,19 @@ export function CaixaTattooView({
     return map;
   }, [allEntries]);
 
-  // Always compute CURRENT MONTH total (or selected month when in month mode)
-  const referenceMonthPrefix =
-    periodMode === 'month'
-      ? `${cursorYear}-${String(cursorMonth + 1).padStart(2, '0')}`
-      : currentMonthPrefix;
+  const normalizedStart = rangeStart <= rangeEnd ? rangeStart : rangeEnd;
+  const normalizedEnd = rangeStart <= rangeEnd ? rangeEnd : rangeStart;
+  const isToday = normalizedStart === todayIso && normalizedEnd === todayIso;
+  const isThisMonth =
+    normalizedStart === thisMonthRange.start && normalizedEnd === thisMonthRange.end;
+  const isLastMonth =
+    normalizedStart === lastMonthRange.start && normalizedEnd === lastMonthRange.end;
+  const isCustomRange = !isToday && !isThisMonth && !isLastMonth;
+
+  // Always compute full month total (matching Mês passado when selected, otherwise current month)
+  const referenceMonthPrefix = isLastMonth
+    ? lastMonthRange.start.slice(0, 7)
+    : currentMonthPrefix;
 
   const monthTotals = useMemo(() => {
     const inMonth = allEntries.filter((e) => e.date.startsWith(referenceMonthPrefix));
@@ -209,21 +208,10 @@ export function CaixaTattooView({
     return { income, expenses, net: income - expenses };
   }, [allEntries, referenceMonthPrefix]);
 
-  // Entries filtered by selected period
+  // Entries filtered by selected date range
   const periodEntries = useMemo(() => {
-    return allEntries.filter((e) => {
-      if (periodMode === 'month') {
-        const prefix = `${cursorYear}-${String(cursorMonth + 1).padStart(2, '0')}`;
-        return e.date.startsWith(prefix);
-      }
-      if (periodMode === 'day') {
-        return e.date === selectedDay;
-      }
-      const start = rangeStart <= rangeEnd ? rangeStart : rangeEnd;
-      const end = rangeStart <= rangeEnd ? rangeEnd : rangeStart;
-      return e.date >= start && e.date <= end;
-    });
-  }, [allEntries, periodMode, cursorYear, cursorMonth, selectedDay, rangeStart, rangeEnd]);
+    return allEntries.filter((e) => e.date >= normalizedStart && e.date <= normalizedEnd);
+  }, [allEntries, normalizedStart, normalizedEnd]);
 
   const periodTotals = useMemo(() => {
     const income = periodEntries
@@ -292,18 +280,12 @@ export function CaixaTattooView({
       .sort((a, b) => (a.date + a.startTime).localeCompare(b.date + b.startTime));
   }, [appointments, clientMap, search]);
 
-  const changeMonth = (dir: -1 | 1) => {
-    const next = new Date(cursorYear, cursorMonth + dir, 1);
-    setCursorYear(next.getFullYear());
-    setCursorMonth(next.getMonth());
-  };
-
   const openNewExpense = () => {
     setEditingExpense(null);
     setExpDesc('');
     setExpAmount('');
     setExpCategory('Materiais & Tintas');
-    setExpDate(periodMode === 'day' ? selectedDay : todayIso);
+    setExpDate(normalizedStart === normalizedEnd ? normalizedStart : todayIso);
     setExpMethod('pix');
     setExpNotes('');
     setExpenseModalOpen(true);
@@ -370,12 +352,27 @@ export function CaixaTattooView({
     downloadTextFile(`caixa-tattoo-${todayIso}.csv`, '\uFEFF' + lines.join('\n'), 'text/csv;charset=utf-8;');
   };
 
-  const periodLabel =
-    periodMode === 'month'
-      ? formatMonthYear(cursorYear, cursorMonth)
-      : periodMode === 'day'
-        ? `Caixa de ${formatDateBR(selectedDay)}`
-        : `${formatDateBR(rangeStart)} a ${formatDateBR(rangeEnd)}`;
+  const periodLabel = isToday
+    ? `Hoje · ${formatDateBR(todayIso)}`
+    : isThisMonth
+      ? formatMonthYear(now.getFullYear(), now.getMonth())
+      : isLastMonth
+        ? formatMonthYear(lastMonthDate.getFullYear(), lastMonthDate.getMonth())
+        : normalizedStart === normalizedEnd
+          ? formatDateBR(normalizedStart)
+          : `${formatDateBR(normalizedStart)} – ${formatDateBR(normalizedEnd)}`;
+
+  const periodScopeLabel = isToday
+    ? 'hoje'
+    : isThisMonth || isLastMonth
+      ? 'mês'
+      : 'período';
+
+  const balanceScopeLabel = isToday
+    ? 'do dia'
+    : isThisMonth || isLastMonth
+      ? 'do mês'
+      : 'do período';
 
   const refMonthDate = parseISODate(`${referenceMonthPrefix}-01`);
   const refMonthName = formatMonthYear(refMonthDate.getFullYear(), refMonthDate.getMonth());
@@ -384,105 +381,75 @@ export function CaixaTattooView({
     <div className="space-y-6">
       {/* Period selector bar + Primary actions */}
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex items-center p-1 rounded-md border border-[#25252C] bg-[#141418]">
             {(
               [
-                { id: 'month', label: 'Mês' },
-                { id: 'day', label: 'Caixa do dia' },
-                { id: 'range', label: 'Período' },
-              ] as Array<{ id: PeriodMode; label: string }>
-            ).map((m) => (
+                {
+                  label: 'Mês passado',
+                  active: isLastMonth,
+                  onClick: () => {
+                    setRangeStart(lastMonthRange.start);
+                    setRangeEnd(lastMonthRange.end);
+                  },
+                },
+                {
+                  label: 'Este mês',
+                  active: isThisMonth,
+                  onClick: () => {
+                    setRangeStart(thisMonthRange.start);
+                    setRangeEnd(thisMonthRange.end);
+                  },
+                },
+                {
+                  label: 'Hoje',
+                  active: isToday,
+                  onClick: () => {
+                    setRangeStart(todayIso);
+                    setRangeEnd(todayIso);
+                  },
+                },
+              ] as const
+            ).map((shortcut) => (
               <button
-                key={m.id}
+                key={shortcut.label}
                 type="button"
-                onClick={() => {
-                  setPeriodMode(m.id);
-                  if (m.id === 'range') {
-                    setRangeOpenSignal((n) => n + 1);
-                  }
-                }}
+                onClick={shortcut.onClick}
                 className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
-                  periodMode === m.id
+                  shortcut.active
                     ? 'bg-[#D4AF37] text-[#0B0B0D]'
                     : 'text-[#A6A29A] hover:text-[#F5F3EE]'
                 }`}
               >
-                {m.label}
+                {shortcut.label}
               </button>
             ))}
           </div>
 
-          {periodMode === 'month' && (
-            <div className="flex items-center border border-[#25252C] rounded-md bg-[#141418]">
-              <button
-                type="button"
-                onClick={() => changeMonth(-1)}
-                aria-label="Mês anterior"
-                className="p-2 text-[#A6A29A] hover:text-[#D4AF37]"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-              <span className="px-4 py-1.5 font-display text-sm font-semibold text-[#F5F3EE] whitespace-nowrap">
-                {formatMonthYear(cursorYear, cursorMonth)}
-              </span>
-              <button
-                type="button"
-                onClick={() => changeMonth(1)}
-                aria-label="Próximo mês"
-                className="p-2 text-[#A6A29A] hover:text-[#D4AF37]"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            </div>
-          )}
+          <DateRangePickerPopover
+            startDate={rangeStart}
+            endDate={rangeEnd}
+            onApplyRange={(start, end) => {
+              setRangeStart(start);
+              setRangeEnd(end);
+            }}
+            countsByDate={countsByDate}
+            highlight={isCustomRange}
+            triggerLabel={
+              isCustomRange
+                ? normalizedStart === normalizedEnd
+                  ? formatDateBR(normalizedStart)
+                  : `${formatDateBR(normalizedStart)} – ${formatDateBR(normalizedEnd)}`
+                : 'Selecionar período'
+            }
+          />
 
-          {periodMode === 'day' && (
-            <div className="w-64">
-              <DatePickerPopover
-                selectedDate={selectedDay}
-                onSelectDate={setSelectedDay}
-                countsByDate={countsByDate}
-              />
-            </div>
-          )}
-
-          {periodMode === 'range' && (
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <DateRangePickerPopover
-                startDate={rangeStart}
-                endDate={rangeEnd}
-                onApplyRange={(start, end) => {
-                  setRangeStart(start);
-                  setRangeEnd(end);
-                }}
-                countsByDate={countsByDate}
-                openSignal={rangeOpenSignal}
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-                  const r = getMonthRange(prev.getFullYear(), prev.getMonth());
-                  setRangeStart(r.start);
-                  setRangeEnd(r.end);
-                }}
-                className="px-2.5 py-2 rounded border border-[#25252C] text-[#A6A29A] hover:text-[#D4AF37] hover:border-[#D4AF37]/40 transition-colors whitespace-nowrap"
-              >
-                Mês passado
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const r = getMonthRange(now.getFullYear(), now.getMonth());
-                  setRangeStart(r.start);
-                  setRangeEnd(r.end);
-                }}
-                className="px-2.5 py-2 rounded border border-[#25252C] text-[#A6A29A] hover:text-[#D4AF37] hover:border-[#D4AF37]/40 transition-colors whitespace-nowrap"
-              >
-                Mês atual
-              </button>
-            </div>
+          {!isCustomRange && (
+            <span className="font-mono text-xs text-[#78746C] tabular-nums whitespace-nowrap">
+              {normalizedStart === normalizedEnd
+                ? formatDateBR(normalizedStart)
+                : `${formatDateBR(normalizedStart)} – ${formatDateBR(normalizedEnd)}`}
+            </span>
           )}
         </div>
 
@@ -510,7 +477,7 @@ export function CaixaTattooView({
       <div className="grid grid-cols-2 lg:grid-cols-4 border border-[#25252C] rounded-lg bg-[#141418] divide-y lg:divide-y-0 lg:divide-x divide-[#25252C]">
         <div className="p-4 sm:p-5">
           <div className="text-xs text-[#A6A29A]">
-            Entradas · {periodMode === 'day' ? 'dia' : periodMode === 'range' ? 'período' : 'mês'}
+            Entradas · {periodScopeLabel}
           </div>
           <div className="mt-1.5 font-mono text-2xl font-medium text-[#4ADE80] tabular-nums">
             {formatCurrency(periodTotals.income)}
@@ -521,7 +488,7 @@ export function CaixaTattooView({
         </div>
         <div className="p-4 sm:p-5">
           <div className="text-xs text-[#A6A29A]">
-            Saídas · {periodMode === 'day' ? 'dia' : periodMode === 'range' ? 'período' : 'mês'}
+            Saídas · {periodScopeLabel}
           </div>
           <div className="mt-1.5 font-mono text-2xl font-medium text-[#F87171] tabular-nums">
             {formatCurrency(periodTotals.expenses)}
@@ -532,7 +499,7 @@ export function CaixaTattooView({
         </div>
         <div className="p-4 sm:p-5">
           <div className="text-xs text-[#A6A29A]">
-            Saldo {periodMode === 'day' ? 'do dia' : periodMode === 'range' ? 'do período' : 'do mês'}
+            Saldo {balanceScopeLabel}
           </div>
           <div
             className={`mt-1.5 font-mono text-2xl font-medium tabular-nums ${
@@ -672,7 +639,15 @@ export function CaixaTattooView({
                             {entry.title}
                           </button>
                           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#78746C]">
-                            <span className={entry.kind === 'sinal' ? 'text-[#D4AF37]' : ''}>
+                            <span
+                              className={
+                                entry.kind === 'sinal'
+                                  ? 'text-[#D4AF37]'
+                                  : entry.kind === 'pagamento'
+                                    ? 'text-[#4ADE80]'
+                                    : ''
+                              }
+                            >
                               {entry.subtitle}
                             </span>
                             {entry.method && (

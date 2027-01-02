@@ -14,7 +14,7 @@ interface DatePickerPopoverProps {
   countsByDate?: Map<string, number>;
 }
 
-const WEEKDAYS = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
+const WEEKDAYS = ['S', 'T', 'Q', 'Q', 'S', 'S', 'D'];
 
 export function DatePickerPopover({
   selectedDate,
@@ -59,7 +59,7 @@ export function DatePickerPopover({
 
   const calendarCells = useMemo(() => {
     const firstDay = new Date(viewYear, viewMonth, 1);
-    const startOffset = firstDay.getDay();
+    const startOffset = (firstDay.getDay() + 6) % 7;
     const start = new Date(viewYear, viewMonth, 1 - startOffset);
     return Array.from({ length: 42 }, (_, i) => {
       const d = new Date(start);

@@ -59,23 +59,17 @@ export function FinanceView({
     const variableSpent = activeSheet.variable.reduce((s, r) => s + (r.spent || 0), 0);
     const totalSpent = fixedSpent + variableSpent;
     const fixedPlanned = activeSheet.fixed.reduce((s, r) => s + (r.planned || 0), 0);
-    const variablePlanned = activeSheet.variable.reduce((s, r) => s + (r.planned || 0), 0);
-    const totalPlanned = fixedPlanned + variablePlanned;
+    const totalPlanned = fixedPlanned + variableSpent;
     const fixedRemaining = activeSheet.fixed.reduce(
       (s, r) => s + (r.paid ? 0 : Math.max(0, r.planned || 0)),
       0,
     );
-    const variableRemaining = activeSheet.variable.reduce(
-      (s, r) => s + Math.max(0, (r.planned || 0) - (r.spent || 0)),
-      0,
-    );
-    const totalRemaining = fixedRemaining + variableRemaining;
     return {
       totalSpent,
       totalPlanned,
-      totalRemaining,
+      totalRemaining: fixedRemaining,
       fixedRemaining,
-      variableRemaining,
+      variableSpent,
     };
   }, [activeSheet]);
 
@@ -101,16 +95,14 @@ export function FinanceView({
 
     for (const r of activeSheet.variable) {
       const label = r.name.trim() || 'Despesa variável';
-      const amount = Math.max(0, r.spent || 0, r.planned || 0);
+      const amount = Math.max(0, r.spent || 0);
       if (amount <= 0) continue;
       const key = label.toLowerCase();
       const existing = map.get(key);
-      const detail =
-        r.spent > 0 ? `Gasto: ${formatCurrency(r.spent)}` : 'Falta pagar';
       if (existing) {
         existing.amount += amount;
       } else {
-        map.set(key, { label, amount, detail });
+        map.set(key, { label, amount, detail: 'Variável' });
       }
     }
 
@@ -145,10 +137,10 @@ export function FinanceView({
         'Variável',
         r.name,
         '-',
-        r.planned.toFixed(2).replace('.', ','),
         r.spent.toFixed(2).replace('.', ','),
-        Math.max(0, r.planned - r.spent).toFixed(2).replace('.', ','),
-        r.spent >= r.planned && r.planned > 0 ? 'Concluído' : 'Em andamento',
+        r.spent.toFixed(2).replace('.', ','),
+        '0,00',
+        'Variável',
       ]),
     ];
     const csv = '\uFEFF' + rows.map((row) => row.map(escapeCell).join(';')).join('\n');
@@ -212,8 +204,7 @@ export function FinanceView({
             {formatCurrency(sheetTotals.totalRemaining)}
           </div>
           <div className="mt-1 font-mono text-[11px] text-[#A6A29A] tabular-nums">
-            Fixas: {formatCurrency(sheetTotals.fixedRemaining)} · Variáveis:{' '}
-            {formatCurrency(sheetTotals.variableRemaining)}
+            Despesas fixas pendentes
           </div>
         </div>
         <div className="p-4 sm:p-5">

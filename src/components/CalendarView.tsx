@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -122,7 +122,7 @@ function computePositionedEvents(
   }));
 }
 
-const MONTH_DAY_COL_WIDTH = 136; // px per day column in scrollable Month timeline
+const WEEKDAYS_MON_FIRST = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
 
 export function CalendarView({
   appointments,
@@ -146,7 +146,6 @@ export function CalendarView({
   const [cursorYear, setCursorYear] = useState<number>(now.getFullYear());
   const [cursorMonth, setCursorMonth] = useState<number>(now.getMonth());
   const [search, setSearch] = useState('');
-  const monthScrollRef = useRef<HTMLDivElement | null>(null);
 
   const clientMap = useMemo(() => new Map(clients.map((c) => [c.id, c])), [clients]);
 
@@ -188,43 +187,36 @@ export function CalendarView({
     setCursorMonth(d.getMonth());
   };
 
-  // Full list of days in the current month for the horizontal Month timeline
-  const monthDays = useMemo(() => {
-    const lastDay = new Date(cursorYear, cursorMonth + 1, 0).getDate();
-    return Array.from({ length: lastDay }, (_, i) => {
-      const d = new Date(cursorYear, cursorMonth, i + 1);
+  // Full 7-column month grid (Monday through Sunday, only 5 or 6 rows needed)
+  const monthGridCells = useMemo(() => {
+    const firstOfMonth = new Date(cursorYear, cursorMonth, 1);
+    const startOffset = (firstOfMonth.getDay() + 6) % 7; // Mon=0 ... Sun=6
+    const daysInMonth = new Date(cursorYear, cursorMonth + 1, 0).getDate();
+    const totalCells = Math.ceil((startOffset + daysInMonth) / 7) * 7;
+    const start = new Date(cursorYear, cursorMonth, 1 - startOffset);
+    return Array.from({ length: totalCells }, (_, i) => {
+      const d = new Date(start);
+      d.setDate(start.getDate() + i);
       return {
         iso: formatDateISO(d),
-        label: WEEKDAYS_SHORT[d.getDay()],
-        dayNumber: i + 1,
+        dayNumber: d.getDate(),
+        inCurrentMonth: d.getMonth() === cursorMonth,
       };
     });
   }, [cursorYear, cursorMonth]);
 
-  // Auto-scroll Month timeline so the selected day sits cleanly in view next to the sticky hour column
-  useEffect(() => {
-    if (mode !== 'month' || !monthScrollRef.current) return;
-    const dayIndex = monthDays.findIndex((md) => md.iso === selectedDate);
-    if (dayIndex < 0) {
-      monthScrollRef.current.scrollLeft = 0;
-      return;
-    }
-    const container = monthScrollRef.current;
-    const targetLeft = Math.max(0, (dayIndex - 1) * MONTH_DAY_COL_WIDTH);
-    container.scrollTo({ left: targetLeft, behavior: 'smooth' });
-  }, [mode, selectedDate, monthDays]);
-
-  // Week days around selectedDate
+  // Week days around selectedDate (Monday through Sunday)
   const weekDays = useMemo(() => {
     const base = parseISODate(selectedDate);
     const start = new Date(base);
-    start.setDate(base.getDate() - base.getDay());
+    const diffToMonday = (base.getDay() + 6) % 7;
+    start.setDate(base.getDate() - diffToMonday);
     return Array.from({ length: 7 }, (_, i) => {
       const d = new Date(start);
       d.setDate(start.getDate() + i);
       return {
         iso: formatDateISO(d),
-        label: WEEKDAYS_SHORT[i],
+        label: WEEKDAYS_SHORT[d.getDay()],
         dayNumber: d.getDate(),
       };
     });
@@ -379,7 +371,7 @@ export function CalendarView({
                       >
                         {apt.depositStatus === 'pago' ? (
                           <>
-                            Sinal: {formatCurrency(apt.depositAmount)}
+                            Sinal pago: {formatCurrency(apt.depositAmount)}
                             {apt.depositPaidAt ? ` · ${formatDateBR(apt.depositPaidAt)}` : ''}
                             {apt.depositMethod
                               ? ` (${PAYMENT_METHOD_LABELS[apt.depositMethod]})`
@@ -494,9 +486,10 @@ export function CalendarView({
             <button
               type="button"
               onClick={handleGoToday}
-              className="px-3 py-1.5 text-xs font-medium text-[#F5F3EE] hover:text-[#D4AF37] border-x border-[#25252C] transition-colors whitespace-nowrap"
+              title="Voltar para hoje"
+              className="px-4 py-1.5 font-display text-sm font-semibold text-[#F5F3EE] hover:text-[#D4AF37] border-x border-[#25252C] transition-colors whitespace-nowrap tabular-nums"
             >
-              Hoje
+              {titleText}
             </button>
             <button
               type="button"
@@ -507,9 +500,18 @@ export function CalendarView({
               <ChevronRight className="h-4 w-4" />
             </button>
           </div>
-          <h2 className="font-display text-lg sm:text-xl font-semibold text-[#F5F3EE] whitespace-nowrap">
-            {titleText}
-          </h2>
+          {((mode === 'day' && selectedDate !== todayStr) ||
+            (mode === 'week' && !weekDays.some((wd) => wd.iso === todayStr)) ||
+            (mode === 'month' &&
+              (cursorYear !== now.getFullYear() || cursorMonth !== now.getMonth()))) && (
+            <button
+              type="button"
+              onClick={handleGoToday}
+              className="px-3 py-1.5 rounded-md border border-[#25252C] bg-[#141418] text-xs font-medium text-[#A6A29A] hover:text-[#D4AF37] hover:border-[#D4AF37]/40 transition-colors whitespace-nowrap"
+            >
+              Hoje
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
@@ -704,12 +706,18 @@ export function CalendarView({
                               <div className="mt-auto pt-1 flex items-center justify-between gap-1 text-[10px] font-mono tabular-nums">
                                 <span
                                   className={
-                                    isPendingDeposit ? 'text-[#E5B84B]' : 'text-[#4ADE80]'
+                                    apt.balancePaid
+                                      ? 'text-[#4ADE80]'
+                                      : apt.depositStatus === 'pago'
+                                        ? 'text-[#D4AF37]'
+                                        : 'text-[#E5B84B]'
                                   }
                                 >
                                   {apt.balancePaid
                                     ? 'Quitado'
-                                    : DEPOSIT_STATUS_LABELS[apt.depositStatus]}
+                                    : apt.depositStatus === 'pago'
+                                      ? 'Sinal pago'
+                                      : DEPOSIT_STATUS_LABELS[apt.depositStatus]}
                                 </span>
                                 <span className="text-[#A6A29A]">{apt.durationHours}h</span>
                               </div>
@@ -854,8 +862,10 @@ export function CalendarView({
                                 ? `Quitado · ${formatDateBR(apt.balancePaidAt)}`
                                 : 'Quitado'
                               : apt.depositStatus === 'pago' && apt.depositPaidAt
-                                ? `Sinal · ${formatDateBR(apt.depositPaidAt)}`
-                                : `Sinal: ${DEPOSIT_STATUS_LABELS[apt.depositStatus]}`}
+                                ? `Sinal pago · ${formatDateBR(apt.depositPaidAt)}`
+                                : apt.depositStatus === 'pago'
+                                  ? 'Sinal pago'
+                                  : `Sinal: ${DEPOSIT_STATUS_LABELS[apt.depositStatus]}`}
                           </div>
                         </div>
                       </div>
@@ -903,176 +913,123 @@ export function CalendarView({
         </div>
       )}
 
-      {/* GOOGLE CALENDAR STYLE — MONTH TIMELINE VIEW (sticky left hourly axis + all days of month) */}
+      {/* MONTH VIEW — full 7-column calendar grid (no hourly axis, no horizontal scrollbar) */}
       {mode === 'month' && (
         <div className="grid grid-cols-1 xl:grid-cols-[1fr_320px] gap-6 items-start">
-          <div
-            ref={monthScrollRef}
-            className="rounded-lg border border-[#25252C] bg-[#141418] overflow-x-auto"
-          >
-            <div className="w-max min-w-full">
-              {/* Day headers */}
-              <div className="flex border-b border-[#25252C] bg-[#0F0F12] sticky top-0 z-20">
-                <div className="sticky left-0 z-30 w-[64px] shrink-0 p-2 flex items-end justify-center font-mono text-[10px] text-[#78746C] bg-[#0F0F12] border-r border-[#25252C]">
-                  Hora
+          <div className="rounded-lg border border-[#25252C] bg-[#141418] overflow-hidden">
+            {/* Weekday headers (Seg -> Dom) */}
+            <div className="grid grid-cols-7 border-b border-[#25252C] bg-[#0F0F12]">
+              {WEEKDAYS_MON_FIRST.map((label) => (
+                <div
+                  key={label}
+                  className="py-2.5 px-2 text-center text-[11px] font-medium text-[#A6A29A] border-l first:border-l-0 border-[#25252C]"
+                >
+                  {label}
                 </div>
-                {monthDays.map((md) => {
-                  const isToday = md.iso === todayStr;
-                  const isSelected = md.iso === selectedDate;
-                  return (
-                    <button
-                      key={md.iso}
-                      type="button"
-                      onClick={() => handleSelectDateSynced(md.iso)}
-                      onDoubleClick={() => {
-                        handleSelectDateSynced(md.iso);
-                        setMode('day');
-                      }}
-                      style={{ width: MONTH_DAY_COL_WIDTH }}
-                      className={`shrink-0 py-2.5 px-1 text-center border-l border-[#25252C] transition-colors hover:bg-[#19191E] ${
-                        isSelected ? 'bg-[#1D190F]' : ''
-                      }`}
-                    >
-                      <div className="text-[11px] text-[#A6A29A]">{md.label}</div>
-                      <div
-                        className={`mt-1 mx-auto inline-flex h-7 w-7 items-center justify-center rounded-full font-mono text-xs tabular-nums ${
+              ))}
+            </div>
+
+            {/* Days grid */}
+            <div className="grid grid-cols-7">
+              {monthGridCells.map((cell, idx) => {
+                const dayApts = byDate.get(cell.iso) || [];
+                const isToday = cell.iso === todayStr;
+                const isSelected = cell.iso === selectedDate;
+                const showTopBorder = idx >= 7;
+                const showLeftBorder = idx % 7 !== 0;
+
+                return (
+                  <div
+                    key={cell.iso}
+                    onClick={() => handleSelectDateSynced(cell.iso)}
+                    onDoubleClick={() => {
+                      handleSelectDateSynced(cell.iso);
+                      setMode('day');
+                    }}
+                    className={`group min-h-[112px] p-1.5 sm:p-2 flex flex-col gap-1 cursor-pointer transition-colors ${
+                      showTopBorder ? 'border-t border-[#25252C]' : ''
+                    } ${showLeftBorder ? 'border-l border-[#25252C]' : ''} ${
+                      isSelected
+                        ? 'bg-[#1D190F]/70'
+                        : cell.inCurrentMonth
+                          ? 'hover:bg-[#19191E]'
+                          : 'bg-[#0F0F12]/70 hover:bg-[#16161B]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span
+                        className={`inline-flex h-6 w-6 items-center justify-center rounded-full font-mono text-[11px] tabular-nums ${
                           isToday
                             ? 'bg-[#D4AF37] text-[#0B0B0D] font-semibold'
                             : isSelected
                               ? 'border border-[#D4AF37]/60 text-[#D4AF37] font-semibold'
-                              : 'text-[#F5F3EE]'
+                              : cell.inCurrentMonth
+                                ? 'text-[#F5F3EE]'
+                                : 'text-[#55524C]'
                         }`}
                       >
-                        {md.dayNumber}
+                        {cell.dayNumber}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleSelectDateSynced(cell.iso);
+                          onNewAppointment(cell.iso, '14:00');
+                        }}
+                        title={`Agendar em ${formatDateBR(cell.iso)}`}
+                        aria-label={`Agendar em ${formatDateBR(cell.iso)}`}
+                        className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-[#A6A29A] hover:text-[#D4AF37] transition-opacity"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    {dayApts.length > 0 && (
+                      <div className="flex flex-col gap-1 mt-0.5">
+                        {dayApts.map((apt) => {
+                          const client = clientMap.get(apt.clientId);
+                          const isPendingDeposit = apt.depositStatus === 'pendente';
+                          return (
+                            <button
+                              key={apt.id}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleSelectDateSynced(cell.iso);
+                                onEditAppointment(apt);
+                              }}
+                              title={`${apt.startTime} · ${client?.name || 'Cliente'}${apt.title ? ` — ${apt.title}` : ''}`}
+                              className={`w-full text-left rounded border px-1.5 py-1 text-[10px] sm:text-[11px] leading-tight transition-colors overflow-hidden ${
+                                apt.balancePaid
+                                  ? 'border-[#22C55E]/35 bg-[#122419]/80 hover:bg-[#193322]'
+                                  : isPendingDeposit
+                                    ? 'border-[#E5B84B]/45 bg-[#211A0E] hover:bg-[#2B2212]'
+                                    : 'border-[#D4AF37]/40 bg-[#1B1B22] hover:bg-[#23232C]'
+                              }`}
+                            >
+                              <div
+                                className={`font-mono font-medium tabular-nums truncate ${
+                                  apt.balancePaid
+                                    ? 'text-[#4ADE80]'
+                                    : isPendingDeposit
+                                      ? 'text-[#E5B84B]'
+                                      : 'text-[#D4AF37]'
+                                }`}
+                              >
+                                {apt.startTime}
+                              </div>
+                              <div className="text-[#F5F3EE] font-medium truncate">
+                                {client?.name || 'Cliente'}
+                              </div>
+                            </button>
+                          );
+                        })}
                       </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Time grid body */}
-              <div className="flex relative">
-                {/* Sticky left hourly axis (always visible while scrolling days horizontally) */}
-                <div
-                  className="sticky left-0 z-20 w-[64px] shrink-0 bg-[#0F0F12] border-r border-[#25252C]"
-                  style={{ height: GRID_TOTAL_HEIGHT }}
-                >
-                  {HOURS.map((hour, i) => (
-                    <div
-                      key={hour}
-                      className="absolute left-0 right-0 pr-2 text-right font-mono text-[11px] text-[#78746C] tabular-nums select-none"
-                      style={{ top: i === 0 ? 2 : i * HOUR_HEIGHT - 8 }}
-                    >
-                      {String(hour).padStart(2, '0')}:00
-                    </div>
-                  ))}
-                </div>
-
-                {/* All days of the month with proportional spanning event blocks */}
-                {monthDays.map((md) => {
-                  const positioned = computePositionedEvents(byDate.get(md.iso) || []);
-                  const isToday = md.iso === todayStr;
-                  const isSelected = md.iso === selectedDate;
-                  return (
-                    <div
-                      key={md.iso}
-                      style={{ width: MONTH_DAY_COL_WIDTH, height: GRID_TOTAL_HEIGHT }}
-                      className={`shrink-0 relative border-l border-[#25252C] ${
-                        isSelected ? 'bg-[#17150F]/60' : ''
-                      }`}
-                    >
-                      {/* Clickable hour slots */}
-                      {HOURS.map((hour, i) => {
-                        const hourStr = `${String(hour).padStart(2, '0')}:00`;
-                        return (
-                          <div
-                            key={hour}
-                            onClick={() => onNewAppointment(md.iso, hourStr)}
-                            title={`Agendar em ${formatDateBR(md.iso)} às ${hourStr}`}
-                            className="absolute left-0 right-0 border-b border-[#25252C] hover:bg-[#1D190F]/40 cursor-pointer transition-colors"
-                            style={{ top: i * HOUR_HEIGHT, height: HOUR_HEIGHT }}
-                          >
-                            <div
-                              aria-hidden="true"
-                              className="absolute left-0 right-0 top-1/2 border-t border-dashed border-[#1E1E24]"
-                            />
-                          </div>
-                        );
-                      })}
-
-                      {/* Current time indicator line */}
-                      {isToday && showCurrentTimeLine && (
-                        <div
-                          aria-hidden="true"
-                          className="absolute left-0 right-0 z-10 flex items-center pointer-events-none"
-                          style={{ top: currentTimeTopPx }}
-                        >
-                          <span className="h-2 w-2 -ml-1 rounded-full bg-[#D4AF37]" />
-                          <div className="h-[1.5px] flex-1 bg-[#D4AF37]" />
-                        </div>
-                      )}
-
-                      {/* Proportional event blocks (e.g., 3h = 3 full hour rows!) */}
-                      {positioned.map(({ apt, topPx, heightPx, lane, totalLanes }) => {
-                        const client = clientMap.get(apt.clientId);
-                        const widthPct = 100 / totalLanes;
-                        const leftPct = lane * widthPct;
-                        const isPendingDeposit = apt.depositStatus === 'pendente';
-                        return (
-                          <button
-                            key={apt.id}
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleSelectDateSynced(md.iso);
-                              onEditAppointment(apt);
-                            }}
-                            style={{
-                              top: topPx + 2,
-                              height: heightPx - 4,
-                              left: `calc(${leftPct}% + 3px)`,
-                              width: `calc(${widthPct}% - 6px)`,
-                            }}
-                            className={`absolute z-10 rounded-md border px-2 py-1.5 text-left overflow-hidden flex flex-col justify-start transition-colors shadow-sm ${
-                              apt.status === 'concluido'
-                                ? 'border-[#D4AF37]/50 bg-[#1D180B] hover:bg-[#262010]'
-                                : isPendingDeposit
-                                  ? 'border-[#E5B84B]/50 bg-[#211A0E] hover:bg-[#2B2212]'
-                                  : 'border-[#D4AF37]/40 bg-[#1B1B22] hover:bg-[#23232C]'
-                            }`}
-                          >
-                            <div className="font-mono text-[10px] font-medium text-[#D4AF37] tabular-nums leading-tight truncate">
-                              {apt.startTime} – {formatEndTime(apt.startTime, apt.durationHours)}
-                            </div>
-                            <div className="mt-0.5 text-xs font-semibold text-[#F5F3EE] truncate leading-tight">
-                              {client?.name || 'Cliente'}
-                            </div>
-                            {heightPx >= 64 && apt.title && (
-                              <div className="mt-0.5 text-[11px] text-[#A6A29A] line-clamp-2 leading-tight">
-                                {apt.title}
-                              </div>
-                            )}
-                            {heightPx >= 110 && (
-                              <div className="mt-auto pt-1 flex items-center justify-between gap-1 text-[10px] font-mono tabular-nums">
-                                <span
-                                  className={
-                                    isPendingDeposit ? 'text-[#E5B84B]' : 'text-[#4ADE80]'
-                                  }
-                                >
-                                  {apt.balancePaid
-                                    ? 'Quitado'
-                                    : DEPOSIT_STATUS_LABELS[apt.depositStatus]}
-                                </span>
-                                <span className="text-[#A6A29A]">{apt.durationHours}h</span>
-                              </div>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  );
-                })}
-              </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
 

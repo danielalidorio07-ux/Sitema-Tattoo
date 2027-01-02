@@ -14,9 +14,11 @@ interface DateRangePickerPopoverProps {
   onApplyRange: (startIso: string, endIso: string) => void;
   countsByDate?: Map<string, number>;
   openSignal?: number; // increment to open popover programmatically
+  triggerLabel?: string; // optional override for the closed button label
+  highlight?: boolean; // highlight button when a custom range is active
 }
 
-const WEEKDAYS = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
+const WEEKDAYS = ['S', 'T', 'Q', 'Q', 'S', 'S', 'D'];
 
 export function getMonthRange(year: number, monthIndex: number): { start: string; end: string } {
   const first = new Date(year, monthIndex, 1);
@@ -29,7 +31,7 @@ export function getMonthRange(year: number, monthIndex: number): { start: string
 
 function buildMonthCells(year: number, month: number) {
   const firstDay = new Date(year, month, 1);
-  const startOffset = firstDay.getDay();
+  const startOffset = (firstDay.getDay() + 6) % 7;
   const start = new Date(year, month, 1 - startOffset);
   return Array.from({ length: 42 }, (_, i) => {
     const d = new Date(start);
@@ -48,6 +50,8 @@ export function DateRangePickerPopover({
   onApplyRange,
   countsByDate,
   openSignal,
+  triggerLabel,
+  highlight = false,
 }: DateRangePickerPopoverProps) {
   const [open, setOpen] = useState(Boolean(openSignal && openSignal > 0));
   const [draftStart, setDraftStart] = useState(startDate);
@@ -132,7 +136,7 @@ export function DateRangePickerPopover({
     { label: 'Últimos 7 dias', start: addDays(todayIso, -6), end: todayIso },
     { label: 'Últimos 14 dias', start: addDays(todayIso, -13), end: todayIso },
     { label: 'Últimos 30 dias', start: addDays(todayIso, -29), end: todayIso },
-    { label: 'Mês atual', start: currentMonthRange.start, end: currentMonthRange.end },
+    { label: 'Este mês', start: currentMonthRange.start, end: currentMonthRange.end },
     { label: 'Mês passado', start: lastMonthRange.start, end: lastMonthRange.end },
   ];
 
@@ -320,20 +324,38 @@ export function DateRangePickerPopover({
         onClick={handleToggleOpen}
         aria-expanded={open}
         aria-haspopup="dialog"
-        className="inline-flex items-center justify-between gap-2.5 px-3 py-2 rounded-md border border-[#25252C] bg-[#141418] hover:border-[#D4AF37]/50 transition-colors text-left group whitespace-nowrap"
+        className={`inline-flex items-center justify-between gap-2 px-3 py-2 rounded-md border transition-colors text-left group whitespace-nowrap ${
+          highlight || open
+            ? 'border-[#D4AF37]/60 bg-[#1D190F] text-[#D4AF37]'
+            : 'border-[#25252C] bg-[#141418] text-[#F5F3EE] hover:border-[#D4AF37]/50'
+        }`}
       >
         <span className="flex items-center gap-2">
           <Calendar className="h-3.5 w-3.5 text-[#D4AF37] shrink-0" />
-          <span className="font-mono text-xs font-medium text-[#F5F3EE] group-hover:text-[#D4AF37] transition-colors tabular-nums">
-            {matchedPreset ? `${matchedPreset.label}: ` : ''}
-            {normalizedStart === normalizedEnd
-              ? formatDateBR(normalizedStart)
-              : `${formatDateBR(normalizedStart)} – ${formatDateBR(normalizedEnd)}`}
+          <span
+            className={`text-xs font-medium transition-colors ${
+              triggerLabel ? 'font-sans' : 'font-mono tabular-nums'
+            } ${
+              highlight || open
+                ? 'text-[#D4AF37]'
+                : 'text-[#F5F3EE] group-hover:text-[#D4AF37]'
+            }`}
+          >
+            {triggerLabel ??
+              (matchedPreset
+                ? `${matchedPreset.label}: ${
+                    normalizedStart === normalizedEnd
+                      ? formatDateBR(normalizedStart)
+                      : `${formatDateBR(normalizedStart)} – ${formatDateBR(normalizedEnd)}`
+                  }`
+                : normalizedStart === normalizedEnd
+                  ? formatDateBR(normalizedStart)
+                  : `${formatDateBR(normalizedStart)} – ${formatDateBR(normalizedEnd)}`)}
           </span>
         </span>
         <ChevronDown
-          className={`h-4 w-4 text-[#A6A29A] shrink-0 transition-transform ${
-            open ? 'rotate-180 text-[#D4AF37]' : ''
+          className={`h-3.5 w-3.5 shrink-0 transition-transform ${
+            open ? 'rotate-180 text-[#D4AF37]' : highlight ? 'text-[#D4AF37]' : 'text-[#A6A29A]'
           }`}
         />
       </button>

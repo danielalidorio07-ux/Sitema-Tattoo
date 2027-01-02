@@ -1,5 +1,5 @@
-import { FormEvent, useEffect, useState } from 'react';
-import { Trash2, X } from 'lucide-react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
+import { ChevronDown, Plus, Trash2, X } from 'lucide-react';
 import {
   Appointment,
   Client,
@@ -69,13 +69,16 @@ export function AppointmentModal({
   const [durationHours, setDurationHours] = useState(settings.defaultDurationHours || 3);
   const [title, setTitle] = useState('');
 
-  const [paymentScope, setPaymentScope] = useState<'sinal' | 'total'>('sinal');
-  const [totalPrice, setTotalPrice] = useState('600');
-  const [depositAmount, setDepositAmount] = useState('180');
+  const [paymentScope, setPaymentScope] = useState<'none' | 'sinal' | 'total'>('none');
+  const [paymentMenuOpen, setPaymentMenuOpen] = useState(false);
+  const paymentMenuRef = useRef<HTMLDivElement>(null);
+
+  const [totalPrice, setTotalPrice] = useState('');
+  const [depositAmount, setDepositAmount] = useState('');
   const [depositPaidAt, setDepositPaidAt] = useState(formatDateISO(new Date()));
   const [depositMethod, setDepositMethod] = useState<PaymentMethod>('pix');
 
-  // Remaining balance payment fields (used when editing/recording restante under Sinal or Valor total)
+  // Remaining balance ("venda") payment fields
   const [recordBalance, setRecordBalance] = useState(false);
   const [balanceAmount, setBalanceAmount] = useState('');
   const [balancePaidAt, setBalancePaidAt] = useState(formatDateISO(new Date()));
@@ -85,9 +88,28 @@ export function AppointmentModal({
   const [error, setError] = useState('');
 
   useEffect(() => {
+    if (!paymentMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (paymentMenuRef.current && !paymentMenuRef.current.contains(e.target as Node)) {
+        setPaymentMenuOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPaymentMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [paymentMenuOpen]);
+
+  useEffect(() => {
     if (!open) return;
     const todayISO = formatDateISO(new Date());
     setError('');
+    setPaymentMenuOpen(false);
 
     if (editingAppointment) {
       const existing = clients.find((c) => c.id === editingAppointment.clientId);
@@ -118,7 +140,13 @@ export function AppointmentModal({
         editingAppointment.depositAmount < editingAppointment.totalPrice;
       const isUpfrontFull = editingAppointment.balancePaid && !hasSplitHistory;
 
-      setPaymentScope(isUpfrontFull ? 'total' : 'sinal');
+      if (isUpfrontFull) {
+        setPaymentScope('total');
+      } else if (editingAppointment.depositStatus === 'pago' || paidBal > 0) {
+        setPaymentScope('sinal');
+      } else {
+        setPaymentScope('none');
+      }
       setRecordBalance(Boolean(editingAppointment.balancePaid || paidBal > 0));
       setBalanceAmount(
         paidBal > 0
@@ -144,18 +172,15 @@ export function AppointmentModal({
       setStartTime(initialTime || '14:00');
       setDurationHours(settings.defaultDurationHours || 3);
       setTitle('');
-      const defaultTotal = 600;
-      setTotalPrice(String(defaultTotal));
-      setDepositAmount(
-        String(Math.round((defaultTotal * (settings.defaultDepositPercent || 30)) / 100)),
-      );
+      setTotalPrice('');
+      setDepositAmount('');
       setDepositPaidAt(todayISO);
       setDepositMethod('pix');
       setRecordBalance(false);
       setBalanceAmount('');
       setBalancePaidAt(todayISO);
       setBalanceMethod('pix');
-      setPaymentScope('sinal');
+      setPaymentScope('none');
       setNotes('');
     }
   }, [open, editingAppointment, initialDate, initialTime, initialClientId, clients, settings]);
@@ -189,11 +214,12 @@ export function AppointmentModal({
   const numericBalance = parseFlexibleAmount(balanceAmount);
 
   const clampedDeposit = Math.min(numericTotal, numericDeposit);
+  const effectiveDeposit = paymentScope === 'sinal' ? clampedDeposit : 0;
   const effectiveBalance = paymentScope === 'sinal' && recordBalance ? numericBalance : 0;
   const remaining =
     paymentScope === 'total'
       ? 0
-      : Math.max(0, numericTotal - clampedDeposit - effectiveBalance);
+      : Math.max(0, numericTotal - effectiveDeposit - effectiveBalance);
 
   const preserveSplitOnTotal =
     paymentScope === 'total' &&
@@ -205,12 +231,18 @@ export function AppointmentModal({
     setDepositAmount(String(Math.round((numericTotal * pct) / 100)));
   };
 
-  const handleToggleRecordBalance = (checked: boolean) => {
-    setRecordBalance(checked);
-    if (checked && !balanceAmount.trim()) {
+  const handleOpenRecordSale = () => {
+    if (!balanceAmount.trim()) {
       const pendingBal = Math.max(0, numericTotal - clampedDeposit);
       setBalanceAmount(pendingBal > 0 ? String(pendingBal) : '');
     }
+    setBalancePaidAt(balancePaidAt || formatDateISO(new Date()));
+    setRecordBalance(true);
+  };
+
+  const handleClearRecordSale = () => {
+    setRecordBalance(false);
+    setBalanceAmount('');
   };
 
   const handleSubmit = (e: FormEvent) => {
@@ -301,7 +333,7 @@ export function AppointmentModal({
           },
         };
       }
-    } else {
+    } else if (paymentScope === 'sinal') {
       const hasBalancePayment = recordBalance && numericBalance > 0;
       const isFullyPaid =
         hasBalancePayment && clampedDeposit + numericBalance >= numericTotal - 0.005;
@@ -323,6 +355,23 @@ export function AppointmentModal({
         syncedToFinanceIds: {
           ...(editingAppointment?.syncedToFinanceIds || {}),
           balanceAmount: hasBalancePayment ? numericBalance : 0,
+        },
+      };
+    } else {
+      nextFields = {
+        totalPrice: numericTotal,
+        depositAmount: 0,
+        depositStatus: 'pendente',
+        depositPaidAt: undefined,
+        depositMethod: undefined,
+        balancePaid: false,
+        balanceAmount: 0,
+        balanceMethod: undefined,
+        balancePaidAt: undefined,
+        status: editingAppointment?.status || 'agendado',
+        syncedToFinanceIds: {
+          ...(editingAppointment?.syncedToFinanceIds || {}),
+          balanceAmount: 0,
         },
       };
     }
@@ -478,17 +527,163 @@ export function AppointmentModal({
 
           {/* Valores e pagamento */}
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-medium text-[#D4AF37]">Valores e pagamento</span>
+            {/* Valor total da sessão sempre visível acima do destaque */}
+            <div>
+              <label className={labelClass}>Valor total da sessão (R$)</label>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={totalPrice}
+                onChange={(e) => setTotalPrice(e.target.value)}
+                placeholder="0,00"
+                className={`${inputClass} sm:max-w-[240px] text-base font-mono font-medium tabular-nums`}
+              />
+            </div>
+
+            {/* Destaque: Valor total + Saldo devedor */}
+            <div className="rounded-lg border border-[#2D2A20] bg-[#0F0F12] p-4 space-y-3">
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <div className="text-[11px] font-medium text-[#A6A29A]">Valor total</div>
+                  <div className="mt-1 font-mono text-2xl font-semibold text-[#F5F3EE] tabular-nums">
+                    {formatCurrency(numericTotal)}
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="text-[11px] font-medium text-[#A6A29A]">Saldo devedor</div>
+                  <div
+                    className={`mt-1 font-mono text-2xl font-semibold tabular-nums ${
+                      remaining <= 0.005 ? 'text-[#4ADE80]' : 'text-[#E5B84B]'
+                    }`}
+                  >
+                    {remaining <= 0.005 ? 'Quitado' : formatCurrency(remaining)}
+                  </div>
+                </div>
+              </div>
+
+              {(paymentScope === 'sinal' || paymentScope === 'total') && (
+                <div className="pt-2.5 border-t border-[#25252C] space-y-1 font-mono text-[11px] tabular-nums">
+                  {paymentScope === 'sinal' && depositPaidAt && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[#D4AF37]">
+                      <span>Sinal pago</span>
+                      <span>
+                        {formatDateBR(depositPaidAt)} · {formatCurrency(clampedDeposit)} ·{' '}
+                        {PAYMENT_METHOD_LABELS[depositMethod]}
+                      </span>
+                    </div>
+                  )}
+                  {paymentScope === 'sinal' && recordBalance && numericBalance > 0 && balancePaidAt && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[#4ADE80]">
+                      <span>Saldo devedor pago</span>
+                      <span>
+                        {formatDateBR(balancePaidAt)} · {formatCurrency(numericBalance)} ·{' '}
+                        {PAYMENT_METHOD_LABELS[balanceMethod]}
+                      </span>
+                    </div>
+                  )}
+                  {paymentScope === 'total' && balancePaidAt && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[#4ADE80]">
+                      <span>Valor total pago</span>
+                      <span>
+                        {formatDateBR(balancePaidAt)} · {formatCurrency(numericTotal)} ·{' '}
+                        {PAYMENT_METHOD_LABELS[balanceMethod]}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Botão "Selecionar pagamento" */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div ref={paymentMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setPaymentMenuOpen((v) => !v)}
+                  aria-expanded={paymentMenuOpen}
+                  aria-haspopup="menu"
+                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-md text-xs font-semibold border transition-colors whitespace-nowrap ${
+                    paymentScope === 'none'
+                      ? 'bg-[#D4AF37] border-[#D4AF37] text-[#0B0B0D] hover:bg-[#E5C35A]'
+                      : 'bg-[#1D190F] border-[#D4AF37]/50 text-[#D4AF37] hover:border-[#D4AF37]'
+                  }`}
+                >
+                  <span>
+                    {paymentScope === 'none'
+                      ? 'Selecionar pagamento'
+                      : paymentScope === 'sinal'
+                        ? 'Pagamento: Sinal'
+                        : 'Pagamento: Valor total'}
+                  </span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform ${
+                      paymentMenuOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {paymentMenuOpen && (
+                  <div
+                    role="menu"
+                    className="absolute left-0 mt-1.5 z-30 w-52 rounded-md border border-[#332D1B] bg-[#141418] shadow-2xl p-1"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setPaymentScope('sinal');
+                        setPaymentMenuOpen(false);
+                      }}
+                      className={`w-full text-left px-3 py-2 rounded text-xs transition-colors ${
+                        paymentScope === 'sinal'
+                          ? 'bg-[#1D190F] text-[#D4AF37] font-semibold'
+                          : 'text-[#F5F3EE] hover:bg-[#1E1E24]'
+                      }`}
+                    >
+                      Sinal
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setPaymentScope('total');
+                        setPaymentMenuOpen(false);
+                      }}
+                      className={`w-full text-left px-3 py-2 rounded text-xs transition-colors ${
+                        paymentScope === 'total'
+                          ? 'bg-[#1D190F] text-[#D4AF37] font-semibold'
+                          : 'text-[#F5F3EE] hover:bg-[#1E1E24]'
+                      }`}
+                    >
+                      Valor total
+                    </button>
+                    {paymentScope !== 'none' && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setPaymentScope('none');
+                          setRecordBalance(false);
+                          setPaymentMenuOpen(false);
+                        }}
+                        className="w-full text-left px-3 py-2 rounded text-xs text-[#A6A29A] hover:text-[#F5F3EE] hover:bg-[#1E1E24] border-t border-[#25252C] mt-1 pt-2"
+                      >
+                        Sem pagamento agora
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
               {paymentScope === 'sinal' && (
-                <div className="flex items-center gap-2 text-xs">
-                  <span className="text-[#78746C]">Calcular sinal:</span>
+                <div className="flex items-center gap-1.5 text-xs">
+                  <span className="text-[#78746C]">Calcular:</span>
                   {[20, 30, 50].map((pct) => (
                     <button
                       key={pct}
                       type="button"
                       onClick={() => applyDepositPercent(pct)}
-                      className="px-2 py-0.5 border border-[#25252C] rounded text-[#A6A29A] hover:text-[#D4AF37] hover:border-[#D4AF37]/40 font-mono tabular-nums transition-colors"
+                      className="px-2 py-1 border border-[#25252C] rounded text-[#A6A29A] hover:text-[#D4AF37] hover:border-[#D4AF37]/40 font-mono tabular-nums transition-colors"
                     >
                       {pct}%
                     </button>
@@ -497,47 +692,11 @@ export function AppointmentModal({
               )}
             </div>
 
-            <div className="inline-flex rounded-md border border-[#25252C] bg-[#0B0B0D] p-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() => setPaymentScope('sinal')}
-                className={`px-4 py-1.5 rounded-sm font-medium transition-colors whitespace-nowrap ${
-                  paymentScope === 'sinal'
-                    ? 'bg-[#D4AF37] text-[#0B0B0D]'
-                    : 'text-[#A6A29A] hover:text-[#F5F3EE]'
-                }`}
-              >
-                Sinal
-              </button>
-              <button
-                type="button"
-                onClick={() => setPaymentScope('total')}
-                className={`px-4 py-1.5 rounded-sm font-medium transition-colors whitespace-nowrap ${
-                  paymentScope === 'total'
-                    ? 'bg-[#D4AF37] text-[#0B0B0D]'
-                    : 'text-[#A6A29A] hover:text-[#F5F3EE]'
-                }`}
-              >
-                Valor total
-              </button>
-            </div>
-
-            {paymentScope === 'sinal' ? (
-              <div className="space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {paymentScope === 'sinal' && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className={labelClass}>Valor total (R$)</label>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      value={totalPrice}
-                      onChange={(e) => setTotalPrice(e.target.value)}
-                      placeholder="0,00"
-                      className={`${inputClass} font-mono tabular-nums`}
-                    />
-                  </div>
-                  <div>
-                    <label className={labelClass}>Valor do sinal pago (R$)</label>
+                    <label className={labelClass}>Valor do sinal (R$)</label>
                     <input
                       type="text"
                       inputMode="decimal"
@@ -548,7 +707,7 @@ export function AppointmentModal({
                     />
                   </div>
                   <div>
-                    <label className={labelClass}>Data do pagamento do sinal</label>
+                    <label className={labelClass}>Data de pagamento</label>
                     <input
                       type="date"
                       value={depositPaidAt}
@@ -558,7 +717,7 @@ export function AppointmentModal({
                     />
                   </div>
                   <div>
-                    <label className={labelClass}>Forma de pagamento do sinal</label>
+                    <label className={labelClass}>Forma de pagamento</label>
                     <select
                       value={depositMethod}
                       onChange={(e) => setDepositMethod(e.target.value as PaymentMethod)}
@@ -573,38 +732,40 @@ export function AppointmentModal({
                   </div>
                 </div>
 
-                {/* Registro opcional do pagamento do restante */}
-                <div className="rounded-md border border-[#25252C] bg-[#0F0F12] p-3.5 space-y-3">
-                  <label className="flex items-center gap-2.5 text-xs font-medium text-[#F5F3EE] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={recordBalance}
-                      onChange={(e) => handleToggleRecordBalance(e.target.checked)}
-                      className="accent-[#D4AF37] h-4 w-4 rounded"
-                    />
-                    <span>Registrar pagamento do restante</span>
-                  </label>
-
-                  {recordBalance && (
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                {/* Botão e linha única de Registrar saldo devedor */}
+                {!recordBalance ? (
+                  <button
+                    type="button"
+                    onClick={handleOpenRecordSale}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md border border-[#2D2A20] bg-[#0F0F12] text-xs font-medium text-[#D4AF37] hover:border-[#D4AF37]/60 hover:bg-[#1D190F] transition-colors"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Registrar saldo devedor</span>
+                  </button>
+                ) : (
+                  <div className="rounded-md border border-[#2D2A20] bg-[#0F0F12] p-3 space-y-2">
+                    <div className="text-[11px] font-medium text-[#D4AF37]">
+                      Registrar saldo devedor
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_1fr_auto] gap-2.5 items-end">
                       <div>
-                        <label className={labelClass}>Valor pago (R$)</label>
+                        <label className={labelClass}>Data</label>
+                        <input
+                          type="date"
+                          value={balancePaidAt}
+                          onChange={(e) => setBalancePaidAt(e.target.value)}
+                          required
+                          className={`${inputClass} font-mono tabular-nums`}
+                        />
+                      </div>
+                      <div>
+                        <label className={labelClass}>Valor (R$)</label>
                         <input
                           type="text"
                           inputMode="decimal"
                           value={balanceAmount}
                           onChange={(e) => setBalanceAmount(e.target.value)}
                           placeholder="0,00"
-                          className={`${inputClass} font-mono tabular-nums`}
-                        />
-                      </div>
-                      <div>
-                        <label className={labelClass}>Data do pagamento</label>
-                        <input
-                          type="date"
-                          value={balancePaidAt}
-                          onChange={(e) => setBalancePaidAt(e.target.value)}
-                          required
                           className={`${inputClass} font-mono tabular-nums`}
                         />
                       </div>
@@ -622,31 +783,42 @@ export function AppointmentModal({
                           ))}
                         </select>
                       </div>
+                      <button
+                        type="button"
+                        onClick={handleClearRecordSale}
+                        aria-label="Remover saldo devedor"
+                        title="Remover saldo devedor"
+                        className="h-[38px] px-2.5 rounded-md border border-[#25252C] text-[#A6A29A] hover:text-[#F87171] hover:border-[#F87171]/40 transition-colors flex items-center justify-center"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
                     </div>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
-            ) : (
-              <div className="space-y-3">
+            )}
+
+            {paymentScope === 'total' && (
+              <div className="space-y-2.5">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className={labelClass}>Valor pago (R$)</label>
+                    <label className={labelClass}>Data</label>
+                    <input
+                      type="date"
+                      value={balancePaidAt}
+                      onChange={(e) => setBalancePaidAt(e.target.value)}
+                      required
+                      className={`${inputClass} font-mono tabular-nums`}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass}>Valor (R$)</label>
                     <input
                       type="text"
                       inputMode="decimal"
                       value={totalPrice}
                       onChange={(e) => setTotalPrice(e.target.value)}
                       placeholder="0,00"
-                      className={`${inputClass} font-mono tabular-nums`}
-                    />
-                  </div>
-                  <div>
-                    <label className={labelClass}>Data do pagamento</label>
-                    <input
-                      type="date"
-                      value={balancePaidAt}
-                      onChange={(e) => setBalancePaidAt(e.target.value)}
-                      required
                       className={`${inputClass} font-mono tabular-nums`}
                     />
                   </div>
@@ -678,39 +850,6 @@ export function AppointmentModal({
                 )}
               </div>
             )}
-
-            <div className="space-y-1.5 pt-2.5 text-xs border-t border-[#25252C]/70">
-              <div className="flex items-center justify-between">
-                <span className="text-[#A6A29A]">Saldo devedor</span>
-                <span
-                  className={`font-mono text-sm font-medium tabular-nums ${
-                    remaining <= 0.005 ? 'text-[#4ADE80]' : 'text-[#E5B84B]'
-                  }`}
-                >
-                  {remaining <= 0.005 ? 'Quitado (R$ 0,00)' : formatCurrency(remaining)}
-                </span>
-              </div>
-              {paymentScope === 'sinal' && depositPaidAt && (
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#78746C] font-mono tabular-nums">
-                  <span>
-                    Sinal: {formatCurrency(clampedDeposit)} em {formatDateBR(depositPaidAt)} (
-                    {PAYMENT_METHOD_LABELS[depositMethod]})
-                  </span>
-                  {recordBalance && numericBalance > 0 && balancePaidAt && (
-                    <span className="text-[#4ADE80]">
-                      Restante: {formatCurrency(numericBalance)} em {formatDateBR(balancePaidAt)} (
-                      {PAYMENT_METHOD_LABELS[balanceMethod]})
-                    </span>
-                  )}
-                </div>
-              )}
-              {paymentScope === 'total' && balancePaidAt && (
-                <div className="text-[11px] text-[#4ADE80] font-mono tabular-nums">
-                  Valor total pago: {formatCurrency(numericTotal)} em {formatDateBR(balancePaidAt)} (
-                  {PAYMENT_METHOD_LABELS[balanceMethod]})
-                </div>
-              )}
-            </div>
           </div>
 
           <div>
