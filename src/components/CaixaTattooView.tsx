@@ -21,6 +21,7 @@ import {
   StudioSettings,
 } from '../types';
 import { DatePickerPopover } from './DatePickerPopover';
+import { DateRangePickerPopover, getMonthRange } from './DateRangePickerPopover';
 import {
   addDays,
   buildWhatsAppUrl,
@@ -97,6 +98,7 @@ export function CaixaTattooView({
   const [selectedDay, setSelectedDay] = useState(todayIso);
   const [rangeStart, setRangeStart] = useState(addDays(todayIso, -6));
   const [rangeEnd, setRangeEnd] = useState(todayIso);
+  const [rangeOpenSignal, setRangeOpenSignal] = useState(0);
   const [flowFilter, setFlowFilter] = useState<FlowFilter>('tudo');
   const [search, setSearch] = useState('');
 
@@ -394,7 +396,12 @@ export function CaixaTattooView({
               <button
                 key={m.id}
                 type="button"
-                onClick={() => setPeriodMode(m.id)}
+                onClick={() => {
+                  setPeriodMode(m.id);
+                  if (m.id === 'range') {
+                    setRangeOpenSignal((n) => n + 1);
+                  }
+                }}
                 className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
                   periodMode === m.id
                     ? 'bg-[#D4AF37] text-[#0B0B0D]'
@@ -442,40 +449,38 @@ export function CaixaTattooView({
 
           {periodMode === 'range' && (
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <input
-                type="date"
-                value={rangeStart}
-                onChange={(e) => setRangeStart(e.target.value)}
-                aria-label="Data inicial"
-                className="rounded-md border border-[#25252C] bg-[#141418] px-2.5 py-2 font-mono text-xs text-[#F5F3EE] tabular-nums focus:border-[#D4AF37] focus:outline-none"
-              />
-              <span className="text-[#78746C]">até</span>
-              <input
-                type="date"
-                value={rangeEnd}
-                onChange={(e) => setRangeEnd(e.target.value)}
-                aria-label="Data final"
-                className="rounded-md border border-[#25252C] bg-[#141418] px-2.5 py-2 font-mono text-xs text-[#F5F3EE] tabular-nums focus:border-[#D4AF37] focus:outline-none"
+              <DateRangePickerPopover
+                startDate={rangeStart}
+                endDate={rangeEnd}
+                onApplyRange={(start, end) => {
+                  setRangeStart(start);
+                  setRangeEnd(end);
+                }}
+                countsByDate={countsByDate}
+                openSignal={rangeOpenSignal}
               />
               <button
                 type="button"
                 onClick={() => {
-                  setRangeStart(addDays(todayIso, -6));
-                  setRangeEnd(todayIso);
+                  const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+                  const r = getMonthRange(prev.getFullYear(), prev.getMonth());
+                  setRangeStart(r.start);
+                  setRangeEnd(r.end);
                 }}
                 className="px-2.5 py-2 rounded border border-[#25252C] text-[#A6A29A] hover:text-[#D4AF37] hover:border-[#D4AF37]/40 transition-colors whitespace-nowrap"
               >
-                7 dias
+                Mês passado
               </button>
               <button
                 type="button"
                 onClick={() => {
-                  setRangeStart(addDays(todayIso, -29));
-                  setRangeEnd(todayIso);
+                  const r = getMonthRange(now.getFullYear(), now.getMonth());
+                  setRangeStart(r.start);
+                  setRangeEnd(r.end);
                 }}
                 className="px-2.5 py-2 rounded border border-[#25252C] text-[#A6A29A] hover:text-[#D4AF37] hover:border-[#D4AF37]/40 transition-colors whitespace-nowrap"
               >
-                30 dias
+                Mês atual
               </button>
             </div>
           )}
