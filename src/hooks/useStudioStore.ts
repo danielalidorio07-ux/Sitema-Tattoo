@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { buildSeedData } from '../data/seedData';
+import { buildSeedData } from '../lib/seedData';
 import {
   Appointment,
   Client,
